@@ -36,21 +36,42 @@ htmlcov/
 .ruff_cache/
 .cache/
 
-# Local databases and vector stores
+# Local databases
 *.db
 *.sqlite
 *.sqlite3
+
+# SQLite auxiliary files
+*.db-wal
+*.db-shm
+*.db-journal
+*.sqlite-wal
+*.sqlite-shm
+*.sqlite-journal
+*.sqlite3-wal
+*.sqlite3-shm
 *.sqlite3-journal
+
+# Vector database and machine learning artifacts
 chroma/
 chroma_db/
+vector_store/
+vectordb/
+*.faiss
+*.parquet
+*.pkl
+*.pickle
 
-# Generated data, uploads, exports, and logs
+# Generated data, uploads, and logs
 data/
 uploads/
 outputs/
-generated/
 logs/
 *.log
+
+# Generated exports
+exports/
+generated/
 
 # Jupyter / IPython
 .ipynb_checkpoints/

@@ -25,9 +25,9 @@ These features are planned for upcoming development cycles and are **not** inclu
 ## Tech Stack
 
 **Active in Cycle 1:**
-- **Language:** Python 3.10+
-- **UI Framework:** Streamlit (`streamlit`)
-- **Configuration:** `python-dotenv` with `.env.example`
+- **Language:** Python 3.11+ (Python 3.12 recommended)
+- **UI Framework:** Streamlit (`streamlit>=1.40.0,<2.0.0`)
+- **Configuration:** `python-dotenv` (`python-dotenv>=1.0.0,<2.0.0`) with `.env.example`
 
 **Planned for Future Cycles:**
 - **LLM / AI:** Gemini
@@ -49,34 +49,72 @@ NEXORA-AI/
 
 ## Setup on macOS (Beginner Guide)
 
-### 1. Prerequisites
+### 1. Prerequisites and Installing Modern Python
 
 Make sure you have:
 - **macOS Terminal** (open via Spotlight with `Cmd + Space`, type `Terminal`, press Enter)
 - **Git** (`git --version`)
-- **Python 3.10 or newer** (`python3 --version`)
+- **Python 3.11 or newer** — **Python 3.12 is recommended** for a stable, consistent beginner setup (recent Streamlit releases require Python >=3.11).
 
-### 2. Clone the Repository and Check Out Your Branch
+Do **not** rely on macOS's old system Python (`/usr/bin/python3`). Install modern Python 3.12 with Homebrew:
+
+```bash
+brew install python@3.12
+```
+
+Verify which Python interpreter your Terminal uses:
+
+```bash
+python3 --version
+which python3
+```
+
+If `python3 --version` shows a version older than `3.11` (for example, macOS system Python or an older `pyenv` version), use the Homebrew Python 3.12 installation path directly when creating your virtual environment:
+
+- **Apple Silicon Macs (`M1`/`M2`/`M3`/`M4`):** `/opt/homebrew/opt/python@3.12/bin/python3.12` (or `/opt/homebrew/bin/python3.12` if linked)
+- **Intel Macs:** `/usr/local/opt/python@3.12/bin/python3.12` (or `/usr/local/bin/python3.12` if linked)
+
+### 2. Clone the Repository and Create a Feature Branch
+
+Our branching model works as follows:
+- `main` is reserved for stable releases (and will be established when the first stable release is prepared).
+- `develop` is the integration branch.
+- Developers must work on feature branches (`feature/<name>-cycle-<nn>-<topic>`), never directly on `develop` or `main`.
+- Feature branches must be submitted through Pull Requests targeting `develop`.
+
+Clone the repository, sync `develop`, and create your own feature branch:
 
 ```bash
 git clone https://github.com/sanyuktakale/NEXORA-AI.git
 cd NEXORA-AI
+git fetch origin
+git switch develop
+git pull --ff-only origin develop
+git switch -c feature/<name>-cycle-<nn>-<topic>
 ```
 
-Switch to `develop` (or your assigned feature branch — see [CONTRIBUTING.md](CONTRIBUTING.md) before making any changes):
+Example feature branch name:
 
 ```bash
-git checkout develop
+git switch -c feature/raj-cycle-01-environment
 ```
+
+See [CONTRIBUTING.md](CONTRIBUTING.md) for the full two-person Git and Pull Request workflow.
 
 ### 3. Create and Activate a Python Virtual Environment
 
 A virtual environment (`.venv`) keeps this project's packages isolated from the rest of your Mac.
 
-Create `.venv` in the project root:
+Create `.venv` in the project root using Python 3.12 (recommended) or Python 3.11+:
 
 ```bash
 python3 -m venv .venv
+```
+
+If your default `python3` is not Python 3.11+, use your Homebrew Python 3.12 path instead, for example:
+
+```bash
+/opt/homebrew/opt/python@3.12/bin/python3.12 -m venv .venv
 ```
 
 Activate `.venv` in macOS (`zsh` / `bash`):
@@ -85,17 +123,21 @@ Activate `.venv` in macOS (`zsh` / `bash`):
 source .venv/bin/activate
 ```
 
-When active, your Terminal prompt will start with `(.venv)`.
+When active, your Terminal prompt will start with `(.venv)`. Verify the virtual environment Python version:
+
+```bash
+python --version
+```
 
 > **Tip:** To deactivate the environment later, run `deactivate`.
 
 ### 4. Upgrade `pip` and Install Dependencies
 
-With `(.venv)` active, run:
+With `(.venv)` active, always run `pip` through `python -m pip` so packages install into the active virtual environment:
 
 ```bash
 python -m pip install --upgrade pip
-pip install -r requirements.txt
+python -m pip install -r requirements.txt
 ```
 
 ### 5. Configure Environment Variables
