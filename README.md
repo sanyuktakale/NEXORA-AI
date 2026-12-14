@@ -23,8 +23,8 @@ The goal of NEXORA AI is to build a clean, modular personal knowledge assistant 
 
 These features are planned for upcoming development cycles and are **not** active yet:
 
-- Personal document and note ingestion
-- Local vector storage and retrieval (RAG)
+- Personal document and note ingestion (OCR for scanned PDFs pending)
+- Local vector storage and retrieval (ChromaDB / RAG)
 - AI question-answering over personal knowledge
 - Voice/speech support and workspace customization
 
@@ -105,8 +105,8 @@ NEXORA AI follows a layered, circular-import-free architecture so UI code remain
 - **`app.py`**: Thin Streamlit entry point that loads settings, initializes `WorkspaceService`, `AIService`, `NotesService`, `DocumentService`, and `PDFProcessingService`, renders the sidebar/header, handles startup/rendering errors safely, and dispatches to the active page view.
 - **`config/`**: Loads `.env` safely via `python-dotenv` into an immutable `Settings` dataclass (`get_settings()`), applying safe defaults and masking API keys in summaries/logs.
 - **`components/`**: Pure Streamlit presentation modules (`navigation.py`, `layout.py`, and `components/pages/*`) managing branded sidebar navigation, session-state routing, and dedicated views for `Home`, `AI Chat`, `My Documents`, `Notes`, `Ask My Documents`, `Voice Assistant`, and `AI Tools`.
-- **`services/`**: UI-agnostic Python modules (`WorkspaceService`, `AIService`, `NotesService`, `DocumentService`, `PDFProcessingService`, plus placeholders `KnowledgeService` and `SpeechService` for future RAG and Gnani integrations). Must not import `streamlit`.
-- **`database/`**: `SQLiteManager` (`database/sqlite_manager.py`) manages local SQLite connections (`sqlite3`), schema initialization, workspace persistence, parameterized Notes & Document metadata CRUD, and `document_pages` extracted-text storage; `VectorStoreManager` remains a ChromaDB placeholder.
+- **`services/`**: UI-agnostic Python modules (`WorkspaceService`, `AIService`, `NotesService`, `DocumentService`, `PDFProcessingService`, plus placeholders `KnowledgeService` and `SpeechService` for future RAG and Gnani integrations). Service modules must not import `streamlit`. `PDFProcessingService` (`services/pdf_service.py`) reads only files managed by `DocumentService` without modifying originals, extracts text page by page via `pypdf`, normalizes whitespace while preserving paragraph breaks, skips unchanged files via SHA-256 hashing, enforces a 200-page / 10 MB limit, and stores status/errors (`processed`, `no_text` when OCR would be needed, `failed`).
+- **`database/`**: `SQLiteManager` (`database/sqlite_manager.py`) manages local SQLite connections (`sqlite3`), schema initialization, workspace persistence, parameterized Notes & Document metadata CRUD, and `document_pages` per-page extracted-text storage; `VectorStoreManager` (`database/vector_store.py`) remains a ChromaDB placeholder.
 - **`utils/`**: Standard-library helpers (`helpers.py`) shared across layers without introducing circular dependencies.
 - **`tests/`**: Automated tests verifying configuration loading, SQLite persistence, import isolation, placeholder interfaces, and Streamlit app rendering (`AppTest`).
 - **`assets/` & `data/`**: Dedicated folders for static assets and local runtime data (`data/*` and `*.db*` files are excluded from Git via `.gitignore`, keeping only `.gitkeep`).
@@ -234,6 +234,16 @@ streamlit run app.py
 
 Streamlit will print a local URL (usually `http://localhost:8501`) and open it in your browser. Open **AI Chat** from the sidebar, type a question, and use **New Conversation** to reset the active chat session. Press `Ctrl + C` in Terminal to stop the server.
 
+#### PDF Text Extraction (Cycle 7)
+
+In **My Documents**, upload a `.pdf` or `.txt` file (up to `10 MB`) and click **Process Document** on any uploaded PDF to extract its text page by page with `pypdf`:
+
+- Original uploaded PDF files under `data/documents/` are never modified.
+- Extracted text preserves 1-based page numbers and normalizes excessive whitespace while keeping paragraph breaks (`\n\n`).
+- Reprocessing an unchanged PDF skips redundant extraction automatically using its stored SHA-256 hash.
+- **View Extracted Text** displays stored per-page content directly on the document card.
+- **Limitations:** Maximum `200` pages per PDF; scanned or image-only PDFs are recorded as `no_text` with a clear notice that OCR is not supported in this cycle; corrupted, empty, or encrypted PDFs are recorded as `failed` without crashing the app.
+
 #### Gemini API Troubleshooting
 
 - **`Gemini API key is not configured` warning:** Confirm `.env` exists in the project root (copied from `.env.example`), `GEMINI_API_KEY=` has a valid non-empty value, and restart `streamlit run app.py`.
@@ -243,9 +253,10 @@ Streamlit will print a local URL (usually `http://localhost:8501`) and open it i
 
 ### 7. Run Automated Tests
 
-With `(.venv)` active, run the unit and Streamlit `AppTest` suite:
+With `(.venv)` active, run syntax compilation checks and the unit/Streamlit `AppTest` suite:
 
 ```bash
+python -m compileall -q app.py config components database services utils tests
 python -m unittest discover -s tests -v
 ```
 
