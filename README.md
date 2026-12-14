@@ -4,14 +4,15 @@
 
 NEXORA AI is a beginner-friendly Python and Streamlit project designed to become a personal knowledge workspace where you can organize notes and documents and query them using AI in future cycles.
 
-> **Current status (Cycle 1):** Project foundation, Git workflow, and local Python development environment setup. AI features are not implemented yet.
+> **Current status (Cycle 2):** Modular Python and Streamlit application architecture is established (`config/`, `components/`, `services/`, `database/`, `utils/`, `tests/`, `assets/`, `data/`). Future integrations (SQLite, Gemini, ChromaDB, RAG, and Gnani) are scaffolded as placeholders and are not implemented yet.
 
 ## Purpose
 
 The goal of NEXORA AI is to build a clean, modular personal knowledge assistant step by step:
 
 1. Start with a solid Git workflow and reproducible Python environment (Cycle 1).
-2. Gradually add document management, search, and AI-powered knowledge features in later cycles.
+2. Establish a clean, modular Python and Streamlit architecture with separated UI, service, config, and storage layers (Cycle 2).
+3. Gradually add document management, local persistence, vector search, and AI-powered knowledge features in later cycles.
 
 ## Planned Features (Future Cycles)
 
@@ -24,10 +25,11 @@ These features are planned for upcoming development cycles and are **not** inclu
 
 ## Tech Stack
 
-**Active in Cycle 1:**
+**Active in Cycle 1 & Cycle 2:**
 - **Language:** Python 3.11+ (Python 3.12 recommended)
 - **UI Framework:** Streamlit (`streamlit>=1.40.0,<2.0.0`)
-- **Configuration:** `python-dotenv` (`python-dotenv>=1.0.0,<2.0.0`) with `.env.example`
+- **Configuration:** `python-dotenv` (`python-dotenv>=1.0.0,<2.0.0`) with `.env.example` and `config/settings.py`
+- **Testing:** Python standard-library `unittest` + `streamlit.testing.v1.AppTest`
 
 **Planned for Future Cycles:**
 - **LLM / AI:** Gemini
@@ -38,14 +40,53 @@ These features are planned for upcoming development cycles and are **not** inclu
 
 ```text
 NEXORA-AI/
-├── .env.example        # Template for local environment variables (no secrets)
-├── .gitignore          # Excludes .venv, .env, caches, local DBs, and macOS files
-├── CONTRIBUTING.md     # Two-person Git branching and Pull Request workflow
-├── LICENSE             # MIT License
-├── README.md           # Project overview and macOS setup guide
-├── app.py              # Minimal initial Streamlit application
-└── requirements.txt    # Minimum Python dependencies for Cycle 1
+├── .env.example              # Template for local environment variables (no secrets)
+├── .gitignore                # Excludes .venv, .env, caches, local DBs, data/*, and macOS files
+├── CONTRIBUTING.md           # Two-person Git branching and Pull Request workflow
+├── LICENSE                   # MIT License
+├── README.md                 # Project overview, architecture guide, and macOS setup
+├── app.py                    # Main Streamlit entry point and page routing
+├── requirements.txt          # Minimal bounded Python dependencies
+├── assets/                   # Static UI assets (logo, icons, styles)
+├── components/               # Reusable Streamlit UI and sidebar navigation
+│   ├── __init__.py
+│   ├── layout.py
+│   └── navigation.py
+├── config/                   # Centralized environment and path settings
+│   ├── __init__.py
+│   └── settings.py
+├── data/                     # Local workspace data (contents excluded from Git)
+├── database/                 # Future SQLite & ChromaDB storage adapters (placeholders)
+│   ├── __init__.py
+│   ├── sqlite_manager.py
+│   └── vector_store.py
+├── services/                 # Pure-Python business logic & future AI/RAG/speech placeholders
+│   ├── __init__.py
+│   ├── ai_service.py
+│   ├── knowledge_service.py
+│   ├── speech_service.py
+│   └── workspace_service.py
+├── tests/                    # Automated unit and Streamlit AppTest suite
+│   ├── __init__.py
+│   ├── test_architecture.py
+│   └── test_config.py
+└── utils/                    # Reusable standard-library helper functions
+    ├── __init__.py
+    └── helpers.py
 ```
+
+## Architecture Overview (Cycle 2)
+
+NEXORA AI follows a layered, circular-import-free architecture so UI code remains separate from business logic and future storage/AI integrations:
+
+- **`app.py`**: Thin Streamlit entry point that loads settings, initializes `WorkspaceService`, renders the sidebar/header, and routes between pages.
+- **`config/`**: Loads `.env` safely via `python-dotenv` into an immutable `Settings` dataclass (`get_settings()`), applying safe defaults and masking API keys in summaries/logs.
+- **`components/`**: Pure Streamlit presentation modules (`navigation.py`, `layout.py`) with no direct `.env` parsing or database calls.
+- **`services/`**: UI-agnostic Python modules (`WorkspaceService` plus placeholders `AIService`, `KnowledgeService`, `SpeechService` for future Gemini, RAG, and Gnani integrations). Must not import `streamlit`.
+- **`database/`**: Storage boundary placeholders (`SQLiteManager`, `VectorStoreManager`) prepared for future SQLite and ChromaDB persistence without creating schemas prematurely.
+- **`utils/`**: Standard-library helpers (`helpers.py`) shared across layers without introducing circular dependencies.
+- **`tests/`**: Automated tests verifying configuration loading, import isolation, placeholder interfaces, and Streamlit app rendering (`AppTest`).
+- **`assets/` & `data/`**: Dedicated folders for static assets and local runtime data (`data/*` is excluded from Git via `.gitignore`, keeping only `.gitkeep`).
 
 ## Setup on macOS (Beginner Guide)
 
@@ -159,6 +200,14 @@ streamlit run app.py
 ```
 
 Streamlit will print a local URL (usually `http://localhost:8501`) and open it in your browser. Press `Ctrl + C` in Terminal to stop the server.
+
+### 7. Run Automated Tests
+
+With `(.venv)` active, run the unit and Streamlit `AppTest` suite:
+
+```bash
+python -m unittest discover -s tests -v
+```
 
 ## Contributing
 
