@@ -1,0 +1,63 @@
+"""General-purpose helper functions shared across NEXORA AI layers.
+
+This module uses only the Python standard library so any package (`config`,
+`database`, `services`, or `components`) can import it without circular
+dependencies.
+"""
+
+from __future__ import annotations
+
+import logging
+from pathlib import Path
+
+
+def ensure_directory(path: Path) -> Path:
+    """Create a directory (and missing parents) if it does not already exist."""
+    path.mkdir(parents=True, exist_ok=True)
+    return path
+
+
+def parse_port(raw_value: str | None, default: int = 8501) -> int:
+    """Safely parse a TCP port string, falling back to `default` when invalid."""
+    if not raw_value:
+        return default
+    try:
+        port = int(raw_value.strip())
+    except ValueError:
+        return default
+    if 1 <= port <= 65535:
+        return port
+    return default
+
+
+def parse_bool(raw_value: str | None, default: bool = False) -> bool:
+    """Safely parse a boolean environment variable string."""
+    if not raw_value:
+        return default
+    normalized = raw_value.strip().lower()
+    if normalized in {"1", "true", "yes", "on"}:
+        return True
+    if normalized in {"0", "false", "no", "off"}:
+        return False
+    return default
+
+
+def mask_secret(value: str | None) -> str:
+    """Return a non-sensitive status label without exposing secret characters."""
+    if value and value.strip():
+        return "Configured"
+    return "Not configured"
+
+
+def get_logger(name: str = "nexora", level: int = logging.INFO) -> logging.Logger:
+    """Return a console logger configured once per logger name."""
+    logger = logging.getLogger(name)
+    if not logger.handlers:
+        handler = logging.StreamHandler()
+        formatter = logging.Formatter(
+            "%(asctime)s | %(levelname)s | %(name)s | %(message)s"
+        )
+        handler.setFormatter(formatter)
+        logger.addHandler(handler)
+    logger.setLevel(level)
+    return logger

@@ -63,7 +63,8 @@ vectordb/
 *.pickle
 
 # Generated data, uploads, and logs
-data/
+data/*
+!data/.gitkeep
 uploads/
 outputs/
 logs/

@@ -1,0 +1,109 @@
+"""Centralized environment and path configuration for NEXORA AI.
+
+All environment variables are read safely with sensible defaults so the app
+launches cleanly even when optional keys or a local `.env` file are absent.
+API keys are never hardcoded and are excluded from `repr()` and status dumps.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from functools import lru_cache
+import os
+from pathlib import Path
+
+from dotenv import load_dotenv
+
+from utils.helpers import mask_secret, parse_port
+
+# Resolve the repository root from `config/settings.py` -> `NEXORA-AI/`.
+PROJECT_ROOT = Path(__file__).resolve().parent.parent
+
+
+def _resolve_path(raw_path: str | None, default_path: Path) -> Path:
+    """Resolve an optional path string relative to `PROJECT_ROOT`."""
+    if not raw_path or not raw_path.strip():
+        return default_path
+    candidate = Path(raw_path.strip()).expanduser()
+    if candidate.is_absolute():
+        return candidate
+    return (PROJECT_ROOT / candidate).resolve()
+
+
+@dataclass(frozen=True)
+class Settings:
+    """Immutable application settings loaded from environment variables."""
+
+    app_name: str
+    app_env: str
+    app_port: int
+    data_dir: Path
+    assets_dir: Path
+    sqlite_db_path: Path
+    chroma_db_path: Path
+    # `repr=False` prevents accidental secret leakage in logs or tracebacks.
+    gemini_api_key: str = field(default="", repr=False)
+    gnani_api_key: str = field(default="", repr=False)
+
+    @property
+    def has_gemini_key(self) -> bool:
+        """Return True when a non-empty Gemini API key is configured."""
+        return bool(self.gemini_api_key.strip())
+
+    @property
+    def has_gnani_key(self) -> bool:
+        """Return True when a non-empty Gnani API key is configured."""
+        return bool(self.gnani_api_key.strip())
+
+    def safe_summary(self) -> dict[str, str | int]:
+        """Return non-sensitive configuration metadata suitable for UI display."""
+        return {
+            "app_name": self.app_name,
+            "app_env": self.app_env,
+            "app_port": self.app_port,
+            "data_dir": str(self.data_dir),
+            "sqlite_db_path": str(self.sqlite_db_path),
+            "chroma_db_path": str(self.chroma_db_path),
+            "gemini_api_key": mask_secret(self.gemini_api_key),
+            "gnani_api_key": mask_secret(self.gnani_api_key),
+        }
+
+    @classmethod
+    def from_env(cls, env_file: Path | None = None) -> Settings:
+        """Load `.env` (if present) and construct a validated `Settings` object."""
+        target_env = env_file or (PROJECT_ROOT / ".env")
+        if target_env.is_file():
+            # `override=False` ensures shell environment variables win over `.env`.
+            load_dotenv(dotenv_path=target_env, override=False)
+
+        data_dir = PROJECT_ROOT / "data"
+        assets_dir = PROJECT_ROOT / "assets"
+
+        return cls(
+            app_name=(os.getenv("APP_NAME") or "").strip() or "NEXORA AI",
+            app_env=(os.getenv("APP_ENV") or "").strip() or "development",
+            app_port=parse_port(os.getenv("APP_PORT"), default=8501),
+            data_dir=data_dir,
+            assets_dir=assets_dir,
+            sqlite_db_path=_resolve_path(
+                os.getenv("SQLITE_DB_PATH"),
+                data_dir / "nexora.db",
+            ),
+            chroma_db_path=_resolve_path(
+                os.getenv("CHROMA_DB_PATH"),
+                PROJECT_ROOT / "chroma_db",
+            ),
+            gemini_api_key=(os.getenv("GEMINI_API_KEY") or "").strip(),
+            gnani_api_key=(os.getenv("GNANI_API_KEY") or "").strip(),
+        )
+
+
+@lru_cache(maxsize=1)
+def get_settings() -> Settings:
+    """Return the cached `Settings` instance for the current process."""
+    return Settings.from_env()
+
+
+def reset_settings_cache() -> None:
+    """Clear the cached settings instance (useful in automated tests)."""
+    get_settings.cache_clear()
