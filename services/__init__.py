@@ -11,7 +11,6 @@ from services.ai_service import (
     DEFAULT_SYSTEM_INSTRUCTION,
     MAX_HISTORY_MESSAGES,
     MAX_INPUT_CHARS,
-    DEFAULT_SYSTEM_INSTRUCTION,
     AIConfigurationError,
     AIProviderError,
     AIService,
