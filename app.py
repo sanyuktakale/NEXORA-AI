@@ -9,6 +9,7 @@ from components.navigation import record_page_visit, render_sidebar
 from components.pages import (
     PAGE_RENDERERS,
     render_ai_chat_page,
+    render_ask_documents_page,
     render_documents_page,
     render_home_page,
     render_notes_page,
@@ -22,6 +23,7 @@ from services.embedding_service import EmbeddingService
 from services.indexing_service import VectorIndexingService
 from services.notes_service import NotesService
 from services.pdf_service import PDFProcessingService
+from services.rag_service import RAGService
 from services.workspace_service import WorkspaceService
 from utils.helpers import get_logger
 
@@ -75,6 +77,13 @@ def main() -> None:
             chunker,
             embedding_service,
         )
+        rag_service = RAGService(
+            workspace_service.sqlite_manager,
+            workspace_service.vector_store,
+            embedding_service,
+            ai_service,
+            default_top_k=settings.rag_top_k,
+        )
     except OSError as exc:
         LOGGER.exception("Workspace directory initialization error: %s", exc)
         st.error(
@@ -111,6 +120,8 @@ def main() -> None:
                 pdf_service=pdf_service,
                 indexing_service=indexing_service,
             )
+        elif selected_page == "Ask My Documents":
+            render_ask_documents_page(status, rag_service=rag_service)
         else:
             renderer = PAGE_RENDERERS.get(selected_page)
             if renderer is None:

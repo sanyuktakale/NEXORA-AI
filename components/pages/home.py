@@ -24,10 +24,11 @@ def render_home_page(status: WorkspaceStatus) -> None:
     with st.container(border=True):
         st.markdown("### Welcome to NEXORA AI")
         st.write(
-            "Organize your documents, capture personal notes, and chat with Gemini "
-            "inside your local knowledge workspace. SQLite persistence, Notes CRUD, "
-            "PDF/TXT uploads, and Gemini AI Chat are active; RAG, ChromaDB, and "
-            "Gnani voice features will be connected in upcoming cycles."
+            "Organize your documents, capture personal notes, chat with Gemini, "
+            "and ask document-grounded questions inside your local knowledge workspace. "
+            "SQLite persistence, Notes CRUD, PDF/TXT uploads, PDF extraction, "
+            "ChromaDB vector indexing, and RAG Q&A are active; OCR and Gnani voice "
+            "features will be connected in upcoming cycles."
         )
         workspace_id_label = (
             str(status.workspace_id) if status.workspace_id is not None else "Pending"
@@ -64,8 +65,8 @@ def render_home_page(status: WorkspaceStatus) -> None:
         render_summary_card(
             label="Documents",
             value=str(status.document_count),
-            delta="Local storage active",
-            caption="PDF & TXT upload active; vector indexing arrives in later cycles.",
+            delta="Upload + Extraction + ChromaDB active",
+            caption="Upload PDFs/TXTs, extract text, and index vectors in My Documents.",
         )
     with summary_cols[1]:
         render_summary_card(
@@ -94,8 +95,8 @@ def render_home_page(status: WorkspaceStatus) -> None:
         ),
         (
             "My Documents",
-            "Upload, organize, and track personal knowledge files.",
-            "Active: Local upload + SQLite (ChromaDB RAG pending)",
+            "Upload, process, extract text, and index personal knowledge files.",
+            "Active: Local upload + SQLite + PyPDF + ChromaDB",
         ),
         (
             "Notes",
@@ -104,8 +105,8 @@ def render_home_page(status: WorkspaceStatus) -> None:
         ),
         (
             "Ask My Documents",
-            "Ask questions grounded in your uploaded knowledge base.",
-            "Planned: RAG (`services/knowledge_service.py`)",
+            "Ask questions grounded in your indexed knowledge base with sources.",
+            "Active: ChromaDB + Gemini RAG (`services/rag_service.py`)",
         ),
         (
             "Voice Assistant",
