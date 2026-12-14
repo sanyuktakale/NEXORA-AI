@@ -108,8 +108,6 @@ class TestPlaceholdersAndApp(unittest.TestCase):
         self.assertEqual(vector_mgr.describe()["backend"], "ChromaDB")
 
         with self.assertRaises(NotImplementedError):
-            sqlite_mgr.connect()
-        with self.assertRaises(NotImplementedError):
             vector_mgr.query("hello")
         with self.assertRaises(NotImplementedError):
             ai_svc.generate_response("hello")
@@ -130,6 +128,11 @@ class TestPlaceholdersAndApp(unittest.TestCase):
         self.assertIn("Your Personal AI Knowledge Workspace", subheaders)
         self.assertEqual(tuple(app.sidebar.radio[0].options), PAGES)
         self.assertEqual(app.session_state[NAV_STATE_KEY], "Home")
+        captions = [item.value for item in app.caption]
+        self.assertTrue(
+            any("Active Workspace:" in text for text in captions),
+            "Expected Home dashboard to display persisted SQLite workspace info.",
+        )
 
         # Verify sidebar navigation renders every Cycle 3 section without errors.
         for page_name in PAGES[1:] + ("Home",):

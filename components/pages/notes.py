@@ -27,9 +27,10 @@ def render_notes_page(status: WorkspaceStatus) -> None:
         render_empty_state(
             title="No Saved Notes Yet",
             message=(
-                "Your saved notes and tags will appear here once local persistence "
-                "is connected. SQLite status: "
-                f"{status.sqlite_status.get('status', 'Planned')}."
+                "Your saved notes and tags will appear here once note CRUD is "
+                "connected. SQLite status: "
+                f"{status.sqlite_status.get('status', 'Ready')} "
+                f"(Workspace #{status.workspace_id or '-'})."
             ),
             next_step="SQLite notes storage (`database/sqlite_manager.py`)",
         )
