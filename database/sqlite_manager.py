@@ -48,9 +48,28 @@ _SCHEMA_STATEMENTS: tuple[str, ...] = (
         file_path TEXT NOT NULL,
         file_size_bytes INTEGER NOT NULL DEFAULT 0,
         status TEXT NOT NULL DEFAULT 'uploaded',
+        processed_hash TEXT NOT NULL DEFAULT '',
+        page_count INTEGER NOT NULL DEFAULT 0,
+        extracted_char_count INTEGER NOT NULL DEFAULT 0,
+        processing_error TEXT NOT NULL DEFAULT '',
+        processed_at TEXT NOT NULL DEFAULT '',
         created_at TEXT NOT NULL,
         updated_at TEXT NOT NULL,
         FOREIGN KEY (workspace_id) REFERENCES workspaces(id) ON DELETE CASCADE
+    )
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS document_pages (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        document_id INTEGER NOT NULL,
+        document_uid TEXT NOT NULL,
+        workspace_id INTEGER NOT NULL,
+        page_number INTEGER NOT NULL,
+        text_content TEXT NOT NULL DEFAULT '',
+        char_count INTEGER NOT NULL DEFAULT 0,
+        created_at TEXT NOT NULL,
+        FOREIGN KEY (document_id) REFERENCES documents(id) ON DELETE CASCADE,
+        UNIQUE (document_id, page_number)
     )
     """,
     """
@@ -60,6 +79,10 @@ _SCHEMA_STATEMENTS: tuple[str, ...] = (
     """
     CREATE INDEX IF NOT EXISTS idx_documents_workspace_id
     ON documents(workspace_id)
+    """,
+    """
+    CREATE INDEX IF NOT EXISTS idx_document_pages_document_id
+    ON document_pages(document_id)
     """,
 )
 
@@ -106,6 +129,25 @@ class DocumentRecord:
     status: str
     created_at: str
     updated_at: str
+    processed_hash: str = ""
+    page_count: int = 0
+    extracted_char_count: int = 0
+    processing_error: str = ""
+    processed_at: str = ""
+
+
+@dataclass(frozen=True)
+class DocumentPageRecord:
+    """Persisted extracted text for a single PDF page."""
+
+    id: int
+    document_id: int
+    document_uid: str
+    workspace_id: int
+    page_number: int
+    text_content: str
+    char_count: int
+    created_at: str
 
 
 def _utc_now_iso() -> str:
@@ -150,6 +192,25 @@ def _row_to_document(row: sqlite3.Row) -> DocumentRecord:
         status=str(row["status"]),
         created_at=str(row["created_at"]),
         updated_at=str(row["updated_at"]),
+        processed_hash=str(row["processed_hash"]),
+        page_count=int(row["page_count"]),
+        extracted_char_count=int(row["extracted_char_count"]),
+        processing_error=str(row["processing_error"]),
+        processed_at=str(row["processed_at"]),
+    )
+
+
+def _row_to_document_page(row: sqlite3.Row) -> DocumentPageRecord:
+    """Convert a SQLite row into a typed `DocumentPageRecord`."""
+    return DocumentPageRecord(
+        id=int(row["id"]),
+        document_id=int(row["document_id"]),
+        document_uid=str(row["document_uid"]),
+        workspace_id=int(row["workspace_id"]),
+        page_number=int(row["page_number"]),
+        text_content=str(row["text_content"]),
+        char_count=int(row["char_count"]),
+        created_at=str(row["created_at"]),
     )
 
 
@@ -196,7 +257,7 @@ class SQLiteManager:
             self._migrate_documents_table(conn)
 
     def _migrate_documents_table(self, conn: sqlite3.Connection) -> None:
-        """Non-destructively add `document_uid` to pre-existing Cycle 4 databases."""
+        """Non-destructively add Cycle 5/7 columns to pre-existing databases."""
         cols = conn.execute("PRAGMA table_info(documents)").fetchall()
         col_names = {str(row["name"]) for row in cols}
         if "document_uid" not in col_names:
@@ -210,6 +271,31 @@ class SQLiteManager:
                 WHERE document_uid = ''
                 """
             )
+        migrations: tuple[tuple[str, str], ...] = (
+            (
+                "processed_hash",
+                "ALTER TABLE documents ADD COLUMN processed_hash TEXT NOT NULL DEFAULT ''",
+            ),
+            (
+                "page_count",
+                "ALTER TABLE documents ADD COLUMN page_count INTEGER NOT NULL DEFAULT 0",
+            ),
+            (
+                "extracted_char_count",
+                "ALTER TABLE documents ADD COLUMN extracted_char_count INTEGER NOT NULL DEFAULT 0",
+            ),
+            (
+                "processing_error",
+                "ALTER TABLE documents ADD COLUMN processing_error TEXT NOT NULL DEFAULT ''",
+            ),
+            (
+                "processed_at",
+                "ALTER TABLE documents ADD COLUMN processed_at TEXT NOT NULL DEFAULT ''",
+            ),
+        )
+        for col_name, ddl in migrations:
+            if col_name not in col_names:
+                conn.execute(ddl)
         conn.execute(
             """
             CREATE UNIQUE INDEX IF NOT EXISTS idx_documents_document_uid
@@ -491,7 +577,9 @@ class SQLiteManager:
             row = conn.execute(
                 """
                 SELECT id, document_uid, workspace_id, filename, file_type,
-                       file_path, file_size_bytes, status, created_at, updated_at
+                       file_path, file_size_bytes, status, created_at, updated_at,
+                       processed_hash, page_count, extracted_char_count,
+                       processing_error, processed_at
                 FROM documents
                 WHERE id = ? AND workspace_id = ?
                 """,
@@ -508,7 +596,9 @@ class SQLiteManager:
             rows = conn.execute(
                 """
                 SELECT id, document_uid, workspace_id, filename, file_type,
-                       file_path, file_size_bytes, status, created_at, updated_at
+                       file_path, file_size_bytes, status, created_at, updated_at,
+                       processed_hash, page_count, extracted_char_count,
+                       processing_error, processed_at
                 FROM documents
                 WHERE workspace_id = ?
                 ORDER BY created_at DESC, id DESC
@@ -525,7 +615,9 @@ class SQLiteManager:
             row = conn.execute(
                 """
                 SELECT id, document_uid, workspace_id, filename, file_type,
-                       file_path, file_size_bytes, status, created_at, updated_at
+                       file_path, file_size_bytes, status, created_at, updated_at,
+                       processed_hash, page_count, extracted_char_count,
+                       processing_error, processed_at
                 FROM documents
                 WHERE id = ? AND workspace_id = ?
                 """,
@@ -541,13 +633,185 @@ class SQLiteManager:
             row = conn.execute(
                 """
                 SELECT id, document_uid, workspace_id, filename, file_type,
-                       file_path, file_size_bytes, status, created_at, updated_at
+                       file_path, file_size_bytes, status, created_at, updated_at,
+                       processed_hash, page_count, extracted_char_count,
+                       processing_error, processed_at
                 FROM documents
                 WHERE document_uid = ? AND workspace_id = ?
                 """,
                 (document_uid, workspace_id),
             ).fetchone()
         return _row_to_document(row) if row is not None else None
+
+    def save_document_extraction(
+        self,
+        workspace_id: int,
+        document_id: int,
+        document_uid: str,
+        processed_hash: str,
+        pages: list[tuple[int, str]],
+        total_page_count: int | None = None,
+    ) -> DocumentRecord:
+        """Persist extracted page texts and mark the document as `processed`."""
+        now = _utc_now_iso()
+        page_count = total_page_count if total_page_count is not None else len(pages)
+        total_chars = sum(len(text) for _, text in pages)
+
+        with self.get_connection() as conn:
+            conn.execute(
+                "DELETE FROM document_pages WHERE document_id = ? AND workspace_id = ?",
+                (document_id, workspace_id),
+            )
+            for page_number, text_content in pages:
+                conn.execute(
+                    """
+                    INSERT INTO document_pages (
+                        document_id,
+                        document_uid,
+                        workspace_id,
+                        page_number,
+                        text_content,
+                        char_count,
+                        created_at
+                    )
+                    VALUES (?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        document_id,
+                        document_uid,
+                        workspace_id,
+                        page_number,
+                        text_content,
+                        len(text_content),
+                        now,
+                    ),
+                )
+            cursor = conn.execute(
+                """
+                UPDATE documents
+                SET status = ?,
+                    processed_hash = ?,
+                    page_count = ?,
+                    extracted_char_count = ?,
+                    processing_error = ?,
+                    processed_at = ?,
+                    updated_at = ?
+                WHERE id = ? AND workspace_id = ?
+                """,
+                (
+                    "processed",
+                    processed_hash,
+                    page_count,
+                    total_chars,
+                    "",
+                    now,
+                    now,
+                    document_id,
+                    workspace_id,
+                ),
+            )
+            if cursor.rowcount == 0:
+                raise DatabaseError(f"Document #{document_id} was not found.")
+
+            row = conn.execute(
+                """
+                SELECT id, document_uid, workspace_id, filename, file_type,
+                       file_path, file_size_bytes, status, created_at, updated_at,
+                       processed_hash, page_count, extracted_char_count,
+                       processing_error, processed_at
+                FROM documents
+                WHERE id = ? AND workspace_id = ?
+                """,
+                (document_id, workspace_id),
+            ).fetchone()
+
+        if row is None:
+            raise DatabaseError("Failed to reload processed document metadata.")
+        return _row_to_document(row)
+
+    def mark_document_processing_status(
+        self,
+        workspace_id: int,
+        document_id: int,
+        status: str,
+        error_message: str,
+        processed_hash: str = "",
+        page_count: int = 0,
+        clear_pages: bool = True,
+    ) -> DocumentRecord | None:
+        """Record a non-success PDF processing status (`no_text` or `failed`) and timestamp."""
+        now = _utc_now_iso()
+        with self.get_connection() as conn:
+            if clear_pages:
+                conn.execute(
+                    "DELETE FROM document_pages WHERE document_id = ? AND workspace_id = ?",
+                    (document_id, workspace_id),
+                )
+            cursor = conn.execute(
+                """
+                UPDATE documents
+                SET status = ?,
+                    processed_hash = ?,
+                    page_count = ?,
+                    extracted_char_count = ?,
+                    processing_error = ?,
+                    processed_at = ?,
+                    updated_at = ?
+                WHERE id = ? AND workspace_id = ?
+                """,
+                (
+                    status,
+                    processed_hash,
+                    page_count,
+                    0,
+                    error_message,
+                    now,
+                    now,
+                    document_id,
+                    workspace_id,
+                ),
+            )
+            if cursor.rowcount == 0:
+                return None
+
+            row = conn.execute(
+                """
+                SELECT id, document_uid, workspace_id, filename, file_type,
+                       file_path, file_size_bytes, status, created_at, updated_at,
+                       processed_hash, page_count, extracted_char_count,
+                       processing_error, processed_at
+                FROM documents
+                WHERE id = ? AND workspace_id = ?
+                """,
+                (document_id, workspace_id),
+            ).fetchone()
+        return _row_to_document(row) if row is not None else None
+
+    def list_document_pages(
+        self, workspace_id: int, document_id: int
+    ) -> list[DocumentPageRecord]:
+        """Return extracted pages for a document ordered by `page_number`."""
+        with self.get_connection() as conn:
+            rows = conn.execute(
+                """
+                SELECT id, document_id, document_uid, workspace_id,
+                       page_number, text_content, char_count, created_at
+                FROM document_pages
+                WHERE workspace_id = ? AND document_id = ?
+                ORDER BY page_number ASC
+                """,
+                (workspace_id, document_id),
+            ).fetchall()
+        return [_row_to_document_page(row) for row in rows]
+
+    def get_total_extracted_pages(self, workspace_id: int) -> int:
+        """Return total number of extracted pages persisted in a workspace."""
+        with self.get_connection() as conn:
+            row = conn.execute(
+                "SELECT COUNT(*) AS total FROM document_pages WHERE workspace_id = ?",
+                (workspace_id,),
+            ).fetchone()
+        return int(row["total"]) if row is not None else 0
 
     def delete_document(self, workspace_id: int, document_id: int) -> bool:
         """Delete document metadata by ID scoped to `workspace_id`."""

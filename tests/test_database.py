@@ -35,7 +35,7 @@ class TestSQLiteManager(unittest.TestCase):
             self.assertTrue(db_path.is_file())
             self.assertEqual(
                 manager.get_table_names(),
-                ["documents", "notes", "workspaces"],
+                ["document_pages", "documents", "notes", "workspaces"],
             )
 
     def test_schema_contains_no_secret_or_auth_columns(self) -> None:

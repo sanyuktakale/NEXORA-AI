@@ -18,6 +18,7 @@ from database.sqlite_manager import DatabaseError
 from services.ai_service import AIService
 from services.document_service import DocumentService
 from services.notes_service import NotesService
+from services.pdf_service import PDFProcessingService
 from services.workspace_service import WorkspaceService
 from utils.helpers import get_logger
 
@@ -55,6 +56,10 @@ def main() -> None:
             workspace_service.sqlite_manager,
             settings.data_dir / "documents",
         )
+        pdf_service = PDFProcessingService(
+            workspace_service.sqlite_manager,
+            document_service,
+        )
     except OSError as exc:
         LOGGER.exception("Workspace directory initialization error: %s", exc)
         st.error(
@@ -85,7 +90,11 @@ def main() -> None:
         elif selected_page == "Notes":
             render_notes_page(status, notes_service=notes_service)
         elif selected_page == "My Documents":
-            render_documents_page(status, document_service=document_service)
+            render_documents_page(
+                status,
+                document_service=document_service,
+                pdf_service=pdf_service,
+            )
         else:
             renderer = PAGE_RENDERERS.get(selected_page)
             if renderer is None:
