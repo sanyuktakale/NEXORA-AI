@@ -12,6 +12,7 @@ from database.sqlite_manager import (
 )
 from database.vector_store import (
     DEFAULT_COLLECTION_NAME,
+    RetrievedChunk,
     StoredVectorRecord,
     VectorStoreError,
     VectorStoreManager,
@@ -25,6 +26,7 @@ __all__ = [
     "DocumentPageRecord",
     "DocumentRecord",
     "NoteRecord",
+    "RetrievedChunk",
     "SQLiteManager",
     "StoredVectorRecord",
     "VectorStoreError",

@@ -66,6 +66,7 @@ class TestArchitectureStructure(unittest.TestCase):
             "services.knowledge_service",
             "services.notes_service",
             "services.pdf_service",
+            "services.rag_service",
             "services.speech_service",
             "services.workspace_service",
             "database",

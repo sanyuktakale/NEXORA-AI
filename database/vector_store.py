@@ -39,6 +39,26 @@ class StoredVectorRecord:
     embedding: list[float] | None = None
 
 
+@dataclass(frozen=True)
+class RetrievedChunk:
+    """Ranked chunk returned from ChromaDB vector similarity search."""
+
+    chunk_id: str
+    document_id: int
+    document_uid: str
+    workspace_id: int
+    page_number: int
+    chunk_index: int
+    filename: str
+    source_hash: str
+    text: str
+    char_count: int
+    embedding_model: str
+    embedding_dimension: int
+    distance: float
+    similarity_score: float
+
+
 def _coerce_chunk_tuple(
     chunk: Any,
 ) -> tuple[str, int, str, int, int, int, str, int, str, str]:
@@ -428,6 +448,125 @@ class VectorStoreManager:
             return int(collection.count())
         except Exception as exc:
             raise VectorStoreError(f"Failed to inspect ChromaDB count: {exc}") from exc
+
+    def query_similar_chunks(
+        self,
+        query_embedding: Sequence[float],
+        *,
+        workspace_id: int,
+        top_k: int = 5,
+        document_uids: Sequence[str] | None = None,
+    ) -> list[RetrievedChunk]:
+        """Return up to `top_k` nearest chunks in ChromaDB scoped to workspace/documents."""
+        if workspace_id <= 0:
+            raise VectorStoreError("A valid workspace_id is required for retrieval.")
+        if not isinstance(top_k, int) or top_k <= 0:
+            raise VectorStoreError("top_k must be a positive integer.")
+        if isinstance(query_embedding, (str, bytes)) or not isinstance(
+            query_embedding, Sequence
+        ):
+            raise VectorStoreError("query_embedding must be a non-empty float sequence.")
+
+        vec = [float(value) for value in query_embedding]
+        if not vec or not all(math.isfinite(value) for value in vec):
+            raise VectorStoreError(
+                "query_embedding must contain non-empty finite numeric values."
+            )
+
+        if not self.persist_directory.exists():
+            return []
+
+        scoped_uids: list[str] | None = None
+        if document_uids is not None:
+            seen_uids: set[str] = set()
+            scoped_uids = []
+            for raw_uid in document_uids:
+                clean_uid = str(raw_uid).strip()
+                if clean_uid and clean_uid not in seen_uids:
+                    seen_uids.add(clean_uid)
+                    scoped_uids.append(clean_uid)
+            if not scoped_uids:
+                return []
+
+        collection = self._get_collection()
+        if scoped_uids is None:
+            where_filter: dict[str, Any] = {"workspace_id": int(workspace_id)}
+            available = self.count_workspace_vectors(workspace_id)
+        elif len(scoped_uids) == 1:
+            where_filter = self._document_where(workspace_id, scoped_uids[0])
+            available = self.count_document_vectors(workspace_id, scoped_uids[0])
+        else:
+            where_filter = {
+                "$and": [
+                    {"workspace_id": int(workspace_id)},
+                    {"document_uid": {"$in": scoped_uids}},
+                ]
+            }
+            try:
+                matched = collection.get(where=where_filter, include=[])
+                available = len(matched.get("ids") or [])
+            except Exception as exc:
+                raise VectorStoreError(
+                    f"Failed to inspect scoped vector count in ChromaDB: {exc}"
+                ) from exc
+
+        if available <= 0:
+            return []
+
+        effective_k = min(int(top_k), available)
+        try:
+            raw = collection.query(
+                query_embeddings=[vec],
+                n_results=effective_k,
+                where=where_filter,
+                include=["metadatas", "documents", "distances"],
+            )
+        except Exception as exc:
+            LOGGER.warning(
+                "ChromaDB similarity query failed for workspace %s (%s).",
+                workspace_id,
+                type(exc).__name__,
+            )
+            raise VectorStoreError(f"Failed to query vectors from ChromaDB: {exc}") from exc
+
+        ids = (raw.get("ids") or [[]])[0] or []
+        metadatas = (raw.get("metadatas") or [[]])[0] or []
+        documents_text = (raw.get("documents") or [[]])[0] or []
+        distances = (raw.get("distances") or [[]])[0] or []
+
+        results: list[RetrievedChunk] = []
+        for idx, chunk_id in enumerate(ids):
+            meta = metadatas[idx] if idx < len(metadatas) and metadatas[idx] else {}
+            text = (
+                str(documents_text[idx])
+                if idx < len(documents_text) and documents_text[idx] is not None
+                else ""
+            )
+            raw_dist = (
+                float(distances[idx])
+                if idx < len(distances) and distances[idx] is not None
+                else 1.0
+            )
+            similarity = max(-1.0, min(1.0, 1.0 - raw_dist))
+            results.append(
+                RetrievedChunk(
+                    chunk_id=str(meta.get("chunk_id", chunk_id)),
+                    document_id=int(meta.get("document_id", 0)),
+                    document_uid=str(meta.get("document_uid", "")),
+                    workspace_id=int(meta.get("workspace_id", workspace_id)),
+                    page_number=int(meta.get("page_number", 0)),
+                    chunk_index=int(meta.get("chunk_index", 0)),
+                    filename=str(meta.get("filename", "")),
+                    source_hash=str(meta.get("source_hash", "")),
+                    text=text,
+                    char_count=int(meta.get("char_count", len(text))),
+                    embedding_model=str(meta.get("embedding_model", "")),
+                    embedding_dimension=int(meta.get("embedding_dimension", len(vec))),
+                    distance=raw_dist,
+                    similarity_score=similarity,
+                )
+            )
+        return results
 
     def describe(self) -> dict[str, str | bool]:
         """Return safe metadata about the local persistent ChromaDB directory."""
