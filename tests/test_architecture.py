@@ -108,11 +108,11 @@ class TestPlaceholdersAndApp(unittest.TestCase):
         self.assertEqual(status.app_name, settings.app_name)
         self.assertEqual(sqlite_mgr.describe()["backend"], "SQLite")
         self.assertEqual(vector_mgr.describe()["backend"], "ChromaDB")
+        self.assertFalse(ai_svc.is_configured)
+        self.assertEqual(ai_svc.model_name, settings.gemini_model)
 
         with self.assertRaises(NotImplementedError):
             vector_mgr.query("hello")
-        with self.assertRaises(NotImplementedError):
-            ai_svc.generate_response("hello")
         with self.assertRaises(NotImplementedError):
             knowledge_svc.ingest_document(Path("sample.txt"))
         with self.assertRaises(NotImplementedError):

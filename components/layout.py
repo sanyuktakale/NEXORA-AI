@@ -52,9 +52,10 @@ def render_summary_card(
 def render_overview() -> None:
     """Render a concise summary of the layered NEXORA AI architecture."""
     st.info(
-        "Cycle 1–4 foundation active: Python environment, modular architecture, "
-        "Streamlit dashboard navigation, and SQLite workspace persistence are running. "
-        "AI, RAG, and ChromaDB features will be added in upcoming cycles."
+        "Cycle 1–6 foundation active: Python environment, modular architecture, "
+        "Streamlit dashboard navigation, SQLite persistence, Notes & Document "
+        "management, and Gemini AI Chat are running. RAG, ChromaDB, and Gnani "
+        "features remain scheduled for upcoming cycles."
     )
 
     col1, col2, col3 = st.columns(3)
@@ -103,9 +104,9 @@ def render_architecture_overview() -> None:
         """
 | Integration | Module Boundary | Status |
 | :--- | :--- | :--- |
-| SQLite | `database/sqlite_manager.py` | Active (Cycle 4) |
+| SQLite | `database/sqlite_manager.py` | Active (Cycle 4–5) |
 | ChromaDB | `database/vector_store.py` | Placeholder |
-| Gemini LLM | `services/ai_service.py` | Placeholder |
+| Gemini LLM | `services/ai_service.py` | Active (Cycle 6) |
 | RAG Pipeline | `services/knowledge_service.py` | Placeholder |
 | Gnani Voice | `services/speech_service.py` | Placeholder |
         """

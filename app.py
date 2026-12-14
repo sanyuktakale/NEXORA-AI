@@ -8,12 +8,14 @@ from components.layout import render_header
 from components.navigation import record_page_visit, render_sidebar
 from components.pages import (
     PAGE_RENDERERS,
+    render_ai_chat_page,
     render_documents_page,
     render_home_page,
     render_notes_page,
 )
 from config.settings import get_settings
 from database.sqlite_manager import DatabaseError
+from services.ai_service import AIService
 from services.document_service import DocumentService
 from services.notes_service import NotesService
 from services.workspace_service import WorkspaceService
@@ -47,6 +49,7 @@ def main() -> None:
         workspace_service = WorkspaceService(settings)
         workspace_service.initialize_workspace()
         status = workspace_service.get_status()
+        ai_service = AIService(settings)
         notes_service = NotesService(workspace_service.sqlite_manager)
         document_service = DocumentService(
             workspace_service.sqlite_manager,
@@ -77,7 +80,9 @@ def main() -> None:
     st.divider()
 
     try:
-        if selected_page == "Notes":
+        if selected_page == "AI Chat":
+            render_ai_chat_page(status, ai_service=ai_service)
+        elif selected_page == "Notes":
             render_notes_page(status, notes_service=notes_service)
         elif selected_page == "My Documents":
             render_documents_page(status, document_service=document_service)

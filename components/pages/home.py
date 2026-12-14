@@ -24,10 +24,10 @@ def render_home_page(status: WorkspaceStatus) -> None:
     with st.container(border=True):
         st.markdown("### Welcome to NEXORA AI")
         st.write(
-            "Organize your documents, capture personal notes, and manage your "
-            "local knowledge workspace. SQLite persistence, Notes CRUD, and "
-            "PDF/TXT document uploads are active; AI, RAG, and ChromaDB "
-            "features will be connected in upcoming cycles."
+            "Organize your documents, capture personal notes, and chat with Gemini "
+            "inside your local knowledge workspace. SQLite persistence, Notes CRUD, "
+            "PDF/TXT uploads, and Gemini AI Chat are active; RAG, ChromaDB, and "
+            "Gnani voice features will be connected in upcoming cycles."
         )
         workspace_id_label = (
             str(status.workspace_id) if status.workspace_id is not None else "Pending"
@@ -89,18 +89,18 @@ def render_home_page(status: WorkspaceStatus) -> None:
     module_cards = (
         (
             "AI Chat",
-            "Conversational assistant for brainstorming and Q&A.",
-            "Planned: Gemini (`services/ai_service.py`)",
+            "Conversational assistant for explanations, brainstorming, and Q&A.",
+            "Active: Gemini (`services/ai_service.py`)",
         ),
         (
             "My Documents",
             "Upload, organize, and track personal knowledge files.",
-            "Planned: SQLite + ChromaDB (`database/`)",
+            "Active: Local upload + SQLite (ChromaDB RAG pending)",
         ),
         (
             "Notes",
             "Create and review personal study and project notes.",
-            "Planned: SQLite (`database/sqlite_manager.py`)",
+            "Active: SQLite CRUD (`services/notes_service.py`)",
         ),
         (
             "Ask My Documents",
