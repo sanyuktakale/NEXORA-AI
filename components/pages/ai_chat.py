@@ -50,6 +50,7 @@ def render_ai_chat_page(
 
     service = _get_ai_service(ai_service)
     history = _init_chat_state()
+    has_active_error = bool(st.session_state.get(CHAT_ERROR_KEY))
 
     top_left, top_right = st.columns([3, 1])
     with top_left:
@@ -61,14 +62,13 @@ def render_ai_chat_page(
         else:
             st.caption("Gemini Status: API key missing (`GEMINI_API_KEY` not set)")
     with top_right:
-        if st.button(
+        st.button(
             "New Conversation",
             key="ai_chat_new_conversation",
-            disabled=not history and CHAT_ERROR_KEY not in st.session_state,
+            disabled=not history and not has_active_error,
+            on_click=reset_chat_conversation,
             use_container_width=True,
-        ):
-            reset_chat_conversation()
-            st.rerun()
+        )
 
     if not service.is_configured:
         st.warning(
@@ -76,9 +76,11 @@ def render_ai_chat_page(
             "add your `GEMINI_API_KEY`, and restart Streamlit to enable AI Chat."
         )
 
+    # Render errors through a single placeholder so stale errors are never duplicated.
+    error_slot = st.empty()
     last_error = st.session_state.get(CHAT_ERROR_KEY)
     if last_error:
-        st.error(str(last_error))
+        error_slot.error(str(last_error))
 
     if not history:
         render_empty_state(
@@ -112,6 +114,11 @@ def render_ai_chat_page(
         st.warning("Please enter a non-empty message before sending.")
         return
 
+    # Clear any prior error before sending the new request, then rerun once
+    # after state updates so New Conversation and the single error/reply sync.
+    st.session_state.pop(CHAT_ERROR_KEY, None)
+    error_slot.empty()
+
     prior_history = list(history)
     with st.chat_message("user"):
         st.markdown(clean_prompt)
@@ -120,13 +127,10 @@ def render_ai_chat_page(
         with st.spinner("Generating response with Gemini..."):
             reply = service.send_message(clean_prompt, history=prior_history)
     except AIServiceError as exc:
-        error_msg = str(exc)
-        st.session_state[CHAT_ERROR_KEY] = error_msg
-        st.error(error_msg)
+        st.session_state[CHAT_ERROR_KEY] = str(exc)
+        st.rerun()
         return
 
-    st.session_state.pop(CHAT_ERROR_KEY, None)
     history.append({"role": "user", "content": clean_prompt})
     history.append({"role": "assistant", "content": reply.text})
-    with st.chat_message("assistant"):
-        st.markdown(reply.text)
+    st.rerun()
