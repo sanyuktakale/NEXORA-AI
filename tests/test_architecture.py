@@ -10,6 +10,7 @@ import unittest
 
 from streamlit.testing.v1 import AppTest
 
+from components.navigation import NAV_STATE_KEY, PAGES
 from config.settings import PROJECT_ROOT, Settings
 from database.sqlite_manager import SQLiteManager
 from database.vector_store import VectorStoreManager
@@ -26,6 +27,7 @@ class TestArchitectureStructure(unittest.TestCase):
         for dirname in (
             "config",
             "components",
+            "components/pages",
             "services",
             "database",
             "utils",
@@ -45,6 +47,14 @@ class TestArchitectureStructure(unittest.TestCase):
             "components",
             "components.layout",
             "components.navigation",
+            "components.pages",
+            "components.pages.home",
+            "components.pages.ai_chat",
+            "components.pages.documents",
+            "components.pages.notes",
+            "components.pages.ask_documents",
+            "components.pages.voice_assistant",
+            "components.pages.ai_tools",
             "services",
             "services.ai_service",
             "services.knowledge_service",
@@ -81,7 +91,7 @@ class TestArchitectureStructure(unittest.TestCase):
 
 
 class TestPlaceholdersAndApp(unittest.TestCase):
-    """Verify future placeholders and Streamlit app startup."""
+    """Verify future placeholders and Cycle 3 Streamlit dashboard/navigation."""
 
     def test_placeholders_raise_not_implemented(self) -> None:
         settings = Settings.from_env(env_file=Path("/nonexistent/.env"))
@@ -113,16 +123,37 @@ class TestPlaceholdersAndApp(unittest.TestCase):
     def test_streamlit_app_renders_all_pages_without_exceptions(self) -> None:
         app = AppTest.from_file(str(PROJECT_ROOT / "app.py")).run(timeout=10)
         self.assertFalse(app.exception)
+
         titles = [item.value for item in app.title]
         subheaders = [item.value for item in app.subheader]
         self.assertIn("NEXORA AI", titles)
         self.assertIn("Your Personal AI Knowledge Workspace", subheaders)
-        self.assertTrue(len(app.info) >= 1)
+        self.assertEqual(tuple(app.sidebar.radio[0].options), PAGES)
+        self.assertEqual(app.session_state[NAV_STATE_KEY], "Home")
 
-        # Verify sidebar navigation switches across Cycle 2 pages cleanly.
-        for page_name in ("Architecture", "Environment Status", "Overview"):
+        # Verify sidebar navigation renders every Cycle 3 section without errors.
+        for page_name in PAGES[1:] + ("Home",):
             app.sidebar.radio[0].set_value(page_name).run(timeout=10)
             self.assertFalse(app.exception)
+            self.assertEqual(app.session_state[NAV_STATE_KEY], page_name)
+
+    def test_home_quick_navigation_updates_active_page(self) -> None:
+        app = AppTest.from_file(str(PROJECT_ROOT / "app.py")).run(timeout=10)
+        self.assertFalse(app.exception)
+
+        quick_btn = next(
+            btn for btn in app.button if btn.key == "home_quick_AI Chat"
+        )
+        quick_btn.click().run(timeout=10)
+        self.assertFalse(app.exception)
+        self.assertEqual(app.session_state[NAV_STATE_KEY], "AI Chat")
+
+    def test_invalid_navigation_session_state_falls_back_to_home(self) -> None:
+        app = AppTest.from_file(str(PROJECT_ROOT / "app.py"))
+        app.session_state[NAV_STATE_KEY] = "Invalid Page Name"
+        app.run(timeout=10)
+        self.assertFalse(app.exception)
+        self.assertEqual(app.session_state[NAV_STATE_KEY], "Home")
 
 
 if __name__ == "__main__":

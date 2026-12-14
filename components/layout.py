@@ -1,4 +1,4 @@
-"""Reusable Streamlit page layout sections for NEXORA AI."""
+"""Reusable Streamlit layout helpers and shared UI sections for NEXORA AI."""
 
 from __future__ import annotations
 
@@ -13,43 +13,82 @@ def render_header(app_name: str) -> None:
     st.subheader("Your Personal AI Knowledge Workspace")
 
 
+def render_page_intro(
+    title: str,
+    description: str,
+    placeholder_note: str | None = None,
+) -> None:
+    """Render a consistent section header, description, and placeholder banner."""
+    st.markdown(f"### {title}")
+    st.write(description)
+    if placeholder_note:
+        st.info(placeholder_note)
+
+
+def render_empty_state(
+    title: str,
+    message: str,
+    next_step: str,
+) -> None:
+    """Render a clearly labeled empty-state card using native Streamlit containers."""
+    with st.container(border=True):
+        st.markdown(f"#### {title}")
+        st.write(message)
+        st.caption(f"Planned integration: {next_step}")
+
+
+def render_summary_card(
+    label: str,
+    value: str,
+    delta: str,
+    caption: str,
+) -> None:
+    """Render a bordered summary metric card with honest placeholder context."""
+    with st.container(border=True):
+        st.metric(label=label, value=value, delta=delta, delta_color="off")
+        st.caption(caption)
+
+
 def render_overview() -> None:
-    """Render the main Cycle 2 workspace overview."""
+    """Render a concise summary of the layered NEXORA AI architecture."""
     st.info(
-        "Cycle 1 & Cycle 2 foundation active: Python environment, Streamlit UI, "
-        "and modular project architecture are running. AI, RAG, and database "
+        "Cycle 1–3 foundation active: Python environment, modular architecture, "
+        "and Streamlit dashboard navigation are running. AI, RAG, and database "
         "features will be added in upcoming cycles."
     )
 
     col1, col2, col3 = st.columns(3)
     with col1:
-        st.markdown("### UI Layer")
-        st.write(
-            "`app.py` and `components/` manage Streamlit pages and navigation "
-            "without embedding business logic."
-        )
+        with st.container(border=True):
+            st.markdown("#### UI Layer")
+            st.write(
+                "`app.py` and `components/` manage Streamlit pages and navigation "
+                "without embedding business logic."
+            )
     with col2:
-        st.markdown("### Services & Data")
-        st.write(
-            "`services/` and `database/` stay pure Python so AI, RAG, and "
-            "storage logic remain easy to test."
-        )
+        with st.container(border=True):
+            st.markdown("#### Services & Data")
+            st.write(
+                "`services/` and `database/` stay pure Python so AI, RAG, and "
+                "storage logic remain easy to test."
+            )
     with col3:
-        st.markdown("### Config & Utils")
-        st.write(
-            "`config/` safely loads `.env` variables, while `utils/` provides "
-            "reusable standard-library helpers."
-        )
+        with st.container(border=True):
+            st.markdown("#### Config & Utils")
+            st.write(
+                "`config/` safely loads `.env` variables, while `utils/` provides "
+                "reusable standard-library helpers."
+            )
 
 
 def render_architecture_overview() -> None:
     """Render the modular directory responsibilities and future roadmap."""
-    st.markdown("### Project Directory Structure")
+    st.markdown("#### Project Directory Structure")
     st.markdown(
         """
 - `app.py` — Main Streamlit entry point and page routing.
 - `config/` — Centralized environment loading and `Settings` dataclass.
-- `components/` — Reusable Streamlit UI sections and sidebar navigation.
+- `components/` — Reusable Streamlit UI sections, sidebar navigation, and page views.
 - `services/` — Pure-Python business logic and future AI/RAG/speech placeholders.
 - `database/` — Future SQLite and ChromaDB storage adapters.
 - `utils/` — Reusable standard-library helper functions.
@@ -59,7 +98,7 @@ def render_architecture_overview() -> None:
         """
     )
 
-    st.markdown("### Planned Future Integrations (Scaffolded)")
+    st.markdown("#### Planned Future Integrations (Scaffolded)")
     st.markdown(
         """
 | Integration | Module Boundary | Status |
@@ -75,7 +114,7 @@ def render_architecture_overview() -> None:
 
 def render_environment_status(status: WorkspaceStatus) -> None:
     """Render safe, non-sensitive environment and storage diagnostics."""
-    st.markdown("### Runtime & Configuration Status")
+    st.markdown("#### Runtime & Configuration Status")
     st.write(
         {
             "app_name": status.app_name,
@@ -88,7 +127,7 @@ def render_environment_status(status: WorkspaceStatus) -> None:
         }
     )
 
-    st.markdown("### Planned Storage Boundaries")
+    st.markdown("#### Planned Storage Boundaries")
     st.write(
         {
             "sqlite": status.sqlite_status,

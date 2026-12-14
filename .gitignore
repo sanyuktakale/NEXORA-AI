@@ -6,9 +6,11 @@ __pycache__/
 # C extensions
 *.so
 
-# Virtual environments
+# Python virtual environments
 .venv/
+.venv*/
 venv/
+venv*/
 ENV/
 env/
 .Python
