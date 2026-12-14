@@ -17,6 +17,7 @@ from services.document_service import (
     DocumentValidationError,
     format_file_size,
 )
+from services.pdf_service import PDFProcessingError, PDFProcessingService
 from services.workspace_service import WorkspaceStatus
 
 _CONFIRM_DELETE_DOC_KEY = "nexora_confirm_delete_doc_id"
@@ -33,22 +34,51 @@ def _get_document_service(provided: DocumentService | None) -> DocumentService:
     )
 
 
+def _get_pdf_service(
+    provided: PDFProcessingService | None,
+    document_service: DocumentService,
+) -> PDFProcessingService:
+    if provided is not None:
+        return provided
+    sqlite_manager = getattr(document_service, "_sqlite_manager", None)
+    if sqlite_manager is None:
+        settings = get_settings()
+        sqlite_manager = SQLiteManager(settings.sqlite_db_path)
+    return PDFProcessingService(sqlite_manager, document_service)
+
+
+def _render_flash_banner(flash_payload: object) -> None:
+    if isinstance(flash_payload, tuple) and len(flash_payload) == 2:
+        level, message = flash_payload
+        if level == "error":
+            st.error(message)
+        elif level == "warning":
+            st.warning(message)
+        elif level == "info":
+            st.info(message)
+        else:
+            st.success(message)
+    elif isinstance(flash_payload, str) and flash_payload:
+        st.success(flash_payload)
+
+
 def render_documents_page(
     status: WorkspaceStatus,
     document_service: DocumentService | None = None,
+    pdf_service: PDFProcessingService | None = None,
 ) -> None:
-    """Render the My Documents upload, listing, and deletion workspace."""
+    """Render the My Documents upload, PDF text extraction, listing, and deletion workspace."""
     render_page_intro(
         title="My Documents",
         description=(
-            "Upload and organize PDF and TXT documents in local workspace storage "
-            "with SQLite metadata tracking."
+            "Upload and organize PDF and TXT documents in local workspace storage, "
+            "and extract searchable page text from uploaded PDFs."
         ),
     )
 
     flash_msg = st.session_state.pop(_DOCUMENTS_FLASH_KEY, None)
     if flash_msg:
-        st.success(flash_msg)
+        _render_flash_banner(flash_msg)
 
     if status.workspace_id is None:
         st.error("Active workspace is unavailable. Please restart the application.")
@@ -56,14 +86,19 @@ def render_documents_page(
 
     workspace_id = status.workspace_id
     service = _get_document_service(document_service)
+    active_pdf_service = _get_pdf_service(pdf_service, service)
 
     try:
         documents = service.list_documents(workspace_id)
+        total_extracted_pages = active_pdf_service.get_total_extracted_pages(
+            workspace_id
+        )
     except DatabaseError as exc:
         st.error(f"Could not load uploaded documents: {exc}")
         return
 
     total_bytes = sum(doc.file_size_bytes for doc in documents)
+    processed_pdf_count = sum(1 for doc in documents if doc.status == "processed")
     cols = st.columns(3)
     with cols[0]:
         render_summary_card(
@@ -74,10 +109,10 @@ def render_documents_page(
         )
     with cols[1]:
         render_summary_card(
-            label="Indexed Chunks",
-            value="0",
-            delta="RAG pending",
-            caption="Text extraction and ChromaDB indexing arrive in later cycles.",
+            label="Processed PDFs",
+            value=str(processed_pdf_count),
+            delta=f"{total_extracted_pages} page(s) extracted",
+            caption="Page-by-page PDF text stored in SQLite; RAG arrives later.",
         )
     with cols[2]:
         render_summary_card(
@@ -143,8 +178,50 @@ def render_documents_page(
                         f"ID: `{doc.document_uid}` | Size: {format_file_size(doc.file_size_bytes)} | "
                         f"Uploaded: `{doc.created_at}` | Status: `{doc.status}`"
                     )
+                    if doc.status == "processed":
+                        st.caption(
+                            f"Pages: {doc.page_count} | Extracted chars: {doc.extracted_char_count:,} | "
+                            f"Processed: `{doc.processed_at}`"
+                        )
+                    elif doc.processed_at:
+                        st.caption(f"Last processed attempt: `{doc.processed_at}`")
                     st.caption(f"Storage ref: `{doc.file_path}`")
+                    if doc.status == "no_text" and doc.processing_error:
+                        st.warning(doc.processing_error)
+                    elif doc.status == "failed" and doc.processing_error:
+                        st.error(doc.processing_error)
                 with action_col:
+                    if (
+                        doc.file_type.lower() == "pdf"
+                        and st.session_state.get(_CONFIRM_DELETE_DOC_KEY) != doc.id
+                    ):
+                        if st.button(
+                            "Process Document",
+                            key=f"process_doc_{doc.id}",
+                            type="primary",
+                            use_container_width=True,
+                        ):
+                            try:
+                                result = active_pdf_service.process_document(
+                                    workspace_id, doc.id
+                                )
+                                flash_level = "success"
+                                if result.status == "failed":
+                                    flash_level = "error"
+                                elif result.status == "no_text":
+                                    flash_level = "warning"
+                                elif result.skipped:
+                                    flash_level = "info"
+                                st.session_state[_DOCUMENTS_FLASH_KEY] = (
+                                    flash_level,
+                                    f"'{doc.filename}': {result.message}",
+                                )
+                            except (PDFProcessingError, DatabaseError) as exc:
+                                st.session_state[_DOCUMENTS_FLASH_KEY] = (
+                                    "error",
+                                    f"'{doc.filename}': {exc}",
+                                )
+                            st.rerun()
                     if st.session_state.get(_CONFIRM_DELETE_DOC_KEY) != doc.id:
                         if st.button(
                             "Remove",
@@ -178,3 +255,22 @@ def render_documents_page(
                         ):
                             st.session_state.pop(_CONFIRM_DELETE_DOC_KEY, None)
                             st.rerun()
+                if doc.status == "processed":
+                    try:
+                        extracted_pages = active_pdf_service.get_extracted_pages(
+                            workspace_id, doc.id
+                        )
+                    except DatabaseError as exc:
+                        st.error(f"Could not load extracted text: {exc}")
+                        extracted_pages = []
+                    with st.expander(
+                        f"View Extracted Text ({len(extracted_pages)} page(s) with text, {doc.extracted_char_count:,} chars)"
+                    ):
+                        if not extracted_pages:
+                            st.info("No extracted page text is stored for this document.")
+                        else:
+                            for page in extracted_pages:
+                                st.markdown(
+                                    f"**Page {page.page_number}** ({page.char_count:,} chars)"
+                                )
+                                st.text(page.text_content)

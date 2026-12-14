@@ -16,12 +16,19 @@ from google.genai import errors as genai_errors
 from streamlit.testing.v1 import AppTest
 
 from components.navigation import NAV_STATE_KEY
-from components.pages.ai_chat import CHAT_ERROR_KEY, CHAT_HISTORY_KEY
+from components.pages.ai_chat import (
+    CHAT_ERROR_KEY,
+    CHAT_HISTORY_KEY,
+    CHAT_VERIFIED_MODEL_KEY,
+)
 from config.settings import PROJECT_ROOT, Settings, reset_settings_cache
 from services.ai_service import (
     DEFAULT_MAX_OUTPUT_TOKENS,
+    DEFAULT_REQUEST_TIMEOUT_MS,
+    DEFAULT_RETRY_ATTEMPTS,
     DEFAULT_SYSTEM_INSTRUCTION,
     MAX_HISTORY_MESSAGES,
+    MAX_INPUT_CHARS,
     AIConfigurationError,
     AIProviderError,
     AIService,
@@ -220,6 +227,99 @@ class TestAIService(unittest.TestCase):
         self.assertEqual(result.text, "Reply from fallback model.")
         self.assertEqual(result.model, "gemini-3.5-flash-lite")
         self.assertEqual(len(fake_client.models.calls), 2)
+
+        # Fallback model should be cached so the next turn does not trigger another 404.
+        second = service.send_message("Second question")
+        self.assertEqual(second.model, "gemini-3.5-flash-lite")
+        self.assertEqual(len(fake_client.models.calls), 3)
+        self.assertEqual(fake_client.models.calls[-1]["model"], "gemini-3.5-flash-lite")
+
+    def test_long_prompt_exceeding_limit_raises_validation_error(self) -> None:
+        fake_client = _FakeGenAIClient(replies=["Should not be called"])
+        settings = _make_settings(gemini_api_key="test-key")
+        service = AIService(settings, client=fake_client)
+
+        too_long = "x" * (MAX_INPUT_CHARS + 1)
+        with self.assertRaises(AIValidationError) as ctx:
+            service.send_message(too_long)
+        self.assertIn(str(MAX_INPUT_CHARS), str(ctx.exception))
+        self.assertEqual(len(fake_client.models.calls), 0)
+
+    def test_client_initialization_configures_timeout_and_retry_options(self) -> None:
+        settings = _make_settings(gemini_api_key="test-key")
+        service = AIService(settings)
+        with patch("services.ai_service.genai.Client") as mock_client_cls:
+            service._get_client()
+            mock_client_cls.assert_called_once()
+            kwargs = mock_client_cls.call_args.kwargs
+            self.assertEqual(kwargs["api_key"], "test-key")
+            http_opts = kwargs["http_options"]
+            self.assertEqual(http_opts.timeout, DEFAULT_REQUEST_TIMEOUT_MS)
+            self.assertEqual(http_opts.retry_options.attempts, DEFAULT_RETRY_ATTEMPTS)
+
+    def test_5xx_server_error_and_max_tokens_and_safety_filter_handling(self) -> None:
+        settings = _make_settings(gemini_api_key="test-key")
+        server_err = genai_errors.ServerError(
+            503,
+            {"error": {"message": "Service unavailable"}},
+        )
+        svc_5xx = AIService(settings, client=_FakeGenAIClient(error=server_err))
+        with self.assertRaises(AIProviderError) as ctx_5xx:
+            svc_5xx.send_message("Hello")
+        self.assertIn("503", str(ctx_5xx.exception))
+
+        class _TruncatedModels(_FakeModelsAPI):
+            def generate_content(self, *, model: str, contents: object, config: object) -> object:
+                self.calls.append({"model": model, "contents": contents, "config": config})
+                return SimpleNamespace(
+                    text="Partial code...",
+                    candidates=[SimpleNamespace(finish_reason="MAX_TOKENS")],
+                    usage_metadata=SimpleNamespace(total_token_count=2048),
+                )
+
+        trunc_client = SimpleNamespace(models=_TruncatedModels())
+        svc_trunc = AIService(settings, client=trunc_client)
+        trunc_resp = svc_trunc.send_message("Explain OOP in full")
+        self.assertTrue(trunc_resp.truncated)
+        self.assertEqual(trunc_resp.total_tokens, 2048)
+
+        class _BlockedModels(_FakeModelsAPI):
+            def generate_content(self, *, model: str, contents: object, config: object) -> object:
+                return SimpleNamespace(
+                    text="",
+                    candidates=[],
+                    prompt_feedback=SimpleNamespace(block_reason="SAFETY"),
+                )
+
+        svc_blocked = AIService(settings, client=SimpleNamespace(models=_BlockedModels()))
+        with self.assertRaises(AIProviderError) as ctx_blocked:
+            svc_blocked.send_message("Blocked prompt")
+        self.assertIn("safety", str(ctx_blocked.exception).lower())
+
+    def test_review_prompt_scenarios_reach_gemini_and_preserve_quality_rules(self) -> None:
+        review_prompts = (
+            "What is Python?",
+            "Explain Object-Oriented Programming in Python with examples.",
+            "Write a Python program to check whether a number is prime.",
+            "Compare Python and Java for AI development.",
+            "Who invented the programming language XYZ in 2026?",
+        )
+        fake_client = _FakeGenAIClient(
+            replies=[f"Structured response {i}" for i in range(len(review_prompts))]
+        )
+        settings = _make_settings(gemini_api_key="test-key")
+        service = AIService(settings, client=fake_client)
+
+        for prompt_text in review_prompts:
+            self.assertIsNone(try_answer_date_query(prompt_text))
+            resp = service.send_message(prompt_text)
+            self.assertTrue(resp.from_api)
+
+        self.assertEqual(len(fake_client.models.calls), len(review_prompts))
+        sys_instr = fake_client.models.calls[0]["config"].system_instruction.lower()
+        self.assertIn("bytecode", sys_instr)
+        self.assertIn("never invent", sys_instr)
+        self.assertIn("do not have access", sys_instr)
 
 
 class TestDateContextAndQueries(unittest.TestCase):
@@ -710,6 +810,45 @@ class TestAIChatStreamlitUI(unittest.TestCase):
                     self.assertFalse(app.exception)
                     self.assertEqual(len(app.error), 0)
                     self.assertNotIn(CHAT_ERROR_KEY, app.session_state)
+                reset_settings_cache()
+
+    def test_honest_status_caption_before_and_after_live_response(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            db_path = Path(tmpdir) / "honest_status.db"
+            fake_client = _FakeGenAIClient(replies=["Verified live response."])
+            env = {
+                "APP_ENV": "test",
+                "SQLITE_DB_PATH": str(db_path),
+                "GEMINI_API_KEY": "test-key-for-ui",
+            }
+            with patch.dict(os.environ, env, clear=False):
+                reset_settings_cache()
+                with patch(
+                    "services.ai_service.genai.Client",
+                    return_value=fake_client,
+                ):
+                    app = AppTest.from_file(str(PROJECT_ROOT / "app.py"))
+                    app.session_state[NAV_STATE_KEY] = "AI Chat"
+                    app.run(timeout=10)
+                    self.assertFalse(app.exception)
+                    self.assertTrue(
+                        any("awaiting live request" in c.value for c in app.caption)
+                    )
+                    self.assertNotIn(CHAT_VERIFIED_MODEL_KEY, app.session_state)
+
+                    # Deterministic local date reply must NOT mark live Gemini verified.
+                    app.chat_input[0].set_value("What is today's date?").run(timeout=10)
+                    self.assertFalse(app.exception)
+                    self.assertNotIn(CHAT_VERIFIED_MODEL_KEY, app.session_state)
+
+                    # Real API call marks verified model in session state.
+                    app.chat_input[0].set_value("What is Python?").run(timeout=10)
+                    self.assertFalse(app.exception)
+                    self.assertEqual(
+                        app.session_state[CHAT_VERIFIED_MODEL_KEY],
+                        "gemini-2.5-flash",
+                    )
+                    self.assertTrue(any("Verified" in c.value for c in app.caption))
                 reset_settings_cache()
 
     def test_env_is_gitignored_and_env_example_has_no_secrets(self) -> None:

@@ -4,7 +4,7 @@
 
 NEXORA AI is a beginner-friendly Python and Streamlit project designed to become a personal knowledge workspace where you can organize notes and documents and query them using AI in future cycles.
 
-> **Current status (Cycle 6):** Streamlit dashboard, 7-section sidebar navigation, persistent local SQLite storage (`data/nexora.db`), Notes CRUD, safe PDF/TXT document uploads (`data/documents/`), and the Gemini-powered **AI Chat** (`google-genai`) are active. RAG, embeddings, ChromaDB, and Gnani remain scheduled for future cycles.
+> **Current status (Cycle 7):** Streamlit dashboard, 7-section sidebar navigation, persistent local SQLite storage (`data/nexora.db`), Notes CRUD, safe PDF/TXT document uploads (`data/documents/`), page-by-page PDF text extraction (`pypdf`), and the Gemini-powered **AI Chat** (`google-genai`) are active. OCR, RAG, embeddings, ChromaDB, and Gnani remain scheduled for future cycles.
 
 ## Purpose
 
@@ -16,7 +16,8 @@ The goal of NEXORA AI is to build a clean, modular personal knowledge assistant 
 4. Add persistent local SQLite database initialization and workspace metadata storage in `data/nexora.db` (Cycle 4).
 5. Implement Notes CRUD and safe PDF/TXT document upload, validation, and local storage under `data/documents/` (Cycle 5).
 6. Connect the Gemini-powered AI Chat assistant via the official `google-genai` SDK (Cycle 6).
-7. Gradually add text extraction, vector search (ChromaDB/RAG), and speech features in later cycles.
+7. Add page-by-page PDF text extraction (`pypdf`), whitespace normalization, status/error tracking, and per-page persistence in SQLite (Cycle 7).
+8. Gradually add vector search (ChromaDB/RAG) and speech features in later cycles.
 
 ## Planned Features (Future Cycles)
 
@@ -29,10 +30,11 @@ These features are planned for upcoming development cycles and are **not** activ
 
 ## Tech Stack
 
-**Active in Cycle 1–6:**
+**Active in Cycle 1–7:**
 - **Language:** Python 3.11+ (Python 3.12 recommended)
 - **UI Framework:** Streamlit (`streamlit>=1.40.0,<2.0.0`)
 - **AI / LLM:** Google GenAI Python SDK (`google-genai>=1.0.0,<2.0.0`) using Gemini (`gemini-2.5-flash` default)
+- **PDF Processing:** PyPDF (`pypdf>=5.0.0,<7.0.0`) for page-by-page text extraction (text PDFs only; OCR is not supported yet)
 - **Database:** Python built-in `sqlite3` (`database/sqlite_manager.py`, stored locally in `data/nexora.db`)
 - **Configuration:** `python-dotenv` (`python-dotenv>=1.0.0,<2.0.0`) with `.env.example` and `config/settings.py`
 - **Testing:** Python standard-library `unittest` + `streamlit.testing.v1.AppTest`
@@ -80,29 +82,31 @@ NEXORA-AI/
 │   ├── document_service.py
 │   ├── knowledge_service.py
 │   ├── notes_service.py
+│   ├── pdf_service.py
 │   ├── speech_service.py
 │   └── workspace_service.py
-├── tests/                    # Automated unit, database, AI chat, and AppTest suite
+├── tests/                    # Automated unit, database, AI chat, PDF, and AppTest suite
 │   ├── __init__.py
 │   ├── test_ai_chat.py
 │   ├── test_architecture.py
 │   ├── test_config.py
 │   ├── test_database.py
-│   └── test_notes_documents.py
+│   ├── test_notes_documents.py
+│   └── test_pdf_processing.py
 └── utils/                    # Reusable standard-library helper functions
     ├── __init__.py
     └── helpers.py
 ```
 
-## Architecture Overview (Cycle 2–6)
+## Architecture Overview (Cycle 2–7)
 
 NEXORA AI follows a layered, circular-import-free architecture so UI code remains separate from business logic and future storage/AI integrations:
 
-- **`app.py`**: Thin Streamlit entry point that loads settings, initializes `WorkspaceService`, `AIService`, `NotesService`, and `DocumentService`, renders the sidebar/header, handles startup/rendering errors safely, and dispatches to the active page view.
+- **`app.py`**: Thin Streamlit entry point that loads settings, initializes `WorkspaceService`, `AIService`, `NotesService`, `DocumentService`, and `PDFProcessingService`, renders the sidebar/header, handles startup/rendering errors safely, and dispatches to the active page view.
 - **`config/`**: Loads `.env` safely via `python-dotenv` into an immutable `Settings` dataclass (`get_settings()`), applying safe defaults and masking API keys in summaries/logs.
 - **`components/`**: Pure Streamlit presentation modules (`navigation.py`, `layout.py`, and `components/pages/*`) managing branded sidebar navigation, session-state routing, and dedicated views for `Home`, `AI Chat`, `My Documents`, `Notes`, `Ask My Documents`, `Voice Assistant`, and `AI Tools`.
-- **`services/`**: UI-agnostic Python modules (`WorkspaceService`, `AIService`, `NotesService`, `DocumentService`, plus placeholders `KnowledgeService` and `SpeechService` for future RAG and Gnani integrations). Must not import `streamlit`.
-- **`database/`**: `SQLiteManager` (`database/sqlite_manager.py`) manages local SQLite connections (`sqlite3`), schema initialization, workspace persistence, and parameterized Notes & Document metadata CRUD; `VectorStoreManager` remains a ChromaDB placeholder.
+- **`services/`**: UI-agnostic Python modules (`WorkspaceService`, `AIService`, `NotesService`, `DocumentService`, `PDFProcessingService`, plus placeholders `KnowledgeService` and `SpeechService` for future RAG and Gnani integrations). Must not import `streamlit`.
+- **`database/`**: `SQLiteManager` (`database/sqlite_manager.py`) manages local SQLite connections (`sqlite3`), schema initialization, workspace persistence, parameterized Notes & Document metadata CRUD, and `document_pages` extracted-text storage; `VectorStoreManager` remains a ChromaDB placeholder.
 - **`utils/`**: Standard-library helpers (`helpers.py`) shared across layers without introducing circular dependencies.
 - **`tests/`**: Automated tests verifying configuration loading, SQLite persistence, import isolation, placeholder interfaces, and Streamlit app rendering (`AppTest`).
 - **`assets/` & `data/`**: Dedicated folders for static assets and local runtime data (`data/*` and `*.db*` files are excluded from Git via `.gitignore`, keeping only `.gitkeep`).
