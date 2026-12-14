@@ -4,7 +4,7 @@
 
 NEXORA AI is a beginner-friendly Python and Streamlit project designed to become a personal knowledge workspace where you can organize notes and documents and query them using AI in future cycles.
 
-> **Current status (Cycle 5):** Streamlit dashboard, 7-section sidebar navigation, persistent local SQLite storage (`data/nexora.db`), Notes CRUD management, and safe PDF/TXT document upload & storage (`data/documents/`, excluded from Git) are active. AI, text extraction, embeddings, RAG, ChromaDB, and Gnani remain scaffolded for future cycles.
+> **Current status (Cycle 6):** Streamlit dashboard, 7-section sidebar navigation, persistent local SQLite storage (`data/nexora.db`), Notes CRUD, safe PDF/TXT document uploads (`data/documents/`), and the Gemini-powered **AI Chat** (`google-genai`) are active. RAG, embeddings, ChromaDB, and Gnani remain scheduled for future cycles.
 
 ## Purpose
 
@@ -15,7 +15,8 @@ The goal of NEXORA AI is to build a clean, modular personal knowledge assistant 
 3. Build the Streamlit dashboard and workspace navigation (`Home`, `AI Chat`, `My Documents`, `Notes`, `Ask My Documents`, `Voice Assistant`, `AI Tools`) with clean placeholder views (Cycle 3).
 4. Add persistent local SQLite database initialization and workspace metadata storage in `data/nexora.db` (Cycle 4).
 5. Implement Notes CRUD and safe PDF/TXT document upload, validation, and local storage under `data/documents/` (Cycle 5).
-6. Gradually add text extraction, vector search (ChromaDB/RAG), and AI-powered knowledge features in later cycles.
+6. Connect the Gemini-powered AI Chat assistant via the official `google-genai` SDK (Cycle 6).
+7. Gradually add text extraction, vector search (ChromaDB/RAG), and speech features in later cycles.
 
 ## Planned Features (Future Cycles)
 
@@ -28,16 +29,16 @@ These features are planned for upcoming development cycles and are **not** activ
 
 ## Tech Stack
 
-**Active in Cycle 1–5:**
+**Active in Cycle 1–6:**
 - **Language:** Python 3.11+ (Python 3.12 recommended)
 - **UI Framework:** Streamlit (`streamlit>=1.40.0,<2.0.0`)
+- **AI / LLM:** Google GenAI Python SDK (`google-genai>=1.0.0,<2.0.0`) using Gemini (`gemini-2.5-flash` default)
 - **Database:** Python built-in `sqlite3` (`database/sqlite_manager.py`, stored locally in `data/nexora.db`)
 - **Configuration:** `python-dotenv` (`python-dotenv>=1.0.0,<2.0.0`) with `.env.example` and `config/settings.py`
 - **Testing:** Python standard-library `unittest` + `streamlit.testing.v1.AppTest`
 
 **Planned for Future Cycles:**
-- **LLM / AI:** Gemini
-- **Vector Store:** ChromaDB
+- **Vector Store & RAG:** ChromaDB + document retrieval
 - **Voice / Speech:** Gnani
 
 ## Repository Structure
@@ -81,8 +82,9 @@ NEXORA-AI/
 │   ├── notes_service.py
 │   ├── speech_service.py
 │   └── workspace_service.py
-├── tests/                    # Automated unit, database, and Streamlit AppTest suite
+├── tests/                    # Automated unit, database, AI chat, and AppTest suite
 │   ├── __init__.py
+│   ├── test_ai_chat.py
 │   ├── test_architecture.py
 │   ├── test_config.py
 │   ├── test_database.py
@@ -92,14 +94,14 @@ NEXORA-AI/
     └── helpers.py
 ```
 
-## Architecture Overview (Cycle 2–5)
+## Architecture Overview (Cycle 2–6)
 
 NEXORA AI follows a layered, circular-import-free architecture so UI code remains separate from business logic and future storage/AI integrations:
 
-- **`app.py`**: Thin Streamlit entry point that loads settings, initializes `WorkspaceService`, `NotesService`, and `DocumentService`, renders the sidebar/header, handles startup/rendering errors safely, and dispatches to the active page view.
+- **`app.py`**: Thin Streamlit entry point that loads settings, initializes `WorkspaceService`, `AIService`, `NotesService`, and `DocumentService`, renders the sidebar/header, handles startup/rendering errors safely, and dispatches to the active page view.
 - **`config/`**: Loads `.env` safely via `python-dotenv` into an immutable `Settings` dataclass (`get_settings()`), applying safe defaults and masking API keys in summaries/logs.
 - **`components/`**: Pure Streamlit presentation modules (`navigation.py`, `layout.py`, and `components/pages/*`) managing branded sidebar navigation, session-state routing, and dedicated views for `Home`, `AI Chat`, `My Documents`, `Notes`, `Ask My Documents`, `Voice Assistant`, and `AI Tools`.
-- **`services/`**: UI-agnostic Python modules (`WorkspaceService`, `NotesService`, `DocumentService`, plus placeholders `AIService`, `KnowledgeService`, `SpeechService` for future Gemini, RAG, and Gnani integrations). Must not import `streamlit`.
+- **`services/`**: UI-agnostic Python modules (`WorkspaceService`, `AIService`, `NotesService`, `DocumentService`, plus placeholders `KnowledgeService` and `SpeechService` for future RAG and Gnani integrations). Must not import `streamlit`.
 - **`database/`**: `SQLiteManager` (`database/sqlite_manager.py`) manages local SQLite connections (`sqlite3`), schema initialization, workspace persistence, and parameterized Notes & Document metadata CRUD; `VectorStoreManager` remains a ChromaDB placeholder.
 - **`utils/`**: Standard-library helpers (`helpers.py`) shared across layers without introducing circular dependencies.
 - **`tests/`**: Automated tests verifying configuration loading, SQLite persistence, import isolation, placeholder interfaces, and Streamlit app rendering (`AppTest`).
@@ -206,7 +208,17 @@ Copy the example file to create your local `.env`:
 cp .env.example .env
 ```
 
-`.env` is listed in `.gitignore`, so it stays private on your machine and will not be committed to Git. No API keys are needed to run Cycle 1.
+`.env` is listed in `.gitignore`, so it stays private on your machine and will not be committed to Git.
+
+To enable **AI Chat** (Cycle 6), generate a Gemini API key in Google AI Studio and add it to your local `.env` file:
+
+```dotenv
+GEMINI_API_KEY=your-real-gemini-api-key
+# Optional: override the default model if your account uses a different model ID
+GEMINI_MODEL=gemini-2.5-flash
+```
+
+> **Security:** Never hardcode `GEMINI_API_KEY` in Python files or commit `.env` to Git.
 
 ### 6. Start the Streamlit Application
 
@@ -216,7 +228,14 @@ With `(.venv)` still active, start the app:
 streamlit run app.py
 ```
 
-Streamlit will print a local URL (usually `http://localhost:8501`) and open it in your browser. Press `Ctrl + C` in Terminal to stop the server.
+Streamlit will print a local URL (usually `http://localhost:8501`) and open it in your browser. Open **AI Chat** from the sidebar, type a question, and use **New Conversation** to reset the active chat session. Press `Ctrl + C` in Terminal to stop the server.
+
+#### Gemini API Troubleshooting
+
+- **`Gemini API key is not configured` warning:** Confirm `.env` exists in the project root (copied from `.env.example`), `GEMINI_API_KEY=` has a valid non-empty value, and restart `streamlit run app.py`.
+- **`authentication failed` (HTTP 401/403):** Verify your key in Google AI Studio is active and has Gemini API permissions.
+- **`quota or rate limit exceeded` (HTTP 429):** Free-tier rate limits apply; wait a short time before sending another prompt or check your quota in Google AI Studio.
+- **`model not found` (HTTP 404):** Set `GEMINI_MODEL=` in `.env` to a `generateContent`-supported model available to your account.
 
 ### 7. Run Automated Tests
 

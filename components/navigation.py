@@ -16,9 +16,9 @@ PAGES: tuple[str, ...] = (
 
 PAGE_DESCRIPTIONS: dict[str, str] = {
     "Home": "Workspace summary, quick actions, and system diagnostics.",
-    "AI Chat": "Conversational AI assistant (Gemini placeholder).",
-    "My Documents": "Personal document library and indexing status.",
-    "Notes": "Personal knowledge notes workspace (SQLite placeholder).",
+    "AI Chat": "Conversational AI assistant powered by Gemini.",
+    "My Documents": "Personal document library and local uploads.",
+    "Notes": "Personal knowledge notes workspace (SQLite).",
     "Ask My Documents": "Semantic Q&A over uploaded documents (RAG placeholder).",
     "Voice Assistant": "Voice input and transcription (Gnani placeholder).",
     "AI Tools": "Structured AI utilities and environment readiness.",

@@ -16,6 +16,8 @@ from dotenv import load_dotenv
 
 from utils.helpers import mask_secret, parse_port
 
+DEFAULT_GEMINI_MODEL = "gemini-2.5-flash"
+
 # Resolve the repository root from `config/settings.py` -> `NEXORA-AI/`.
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 
@@ -41,6 +43,7 @@ class Settings:
     assets_dir: Path
     sqlite_db_path: Path
     chroma_db_path: Path
+    gemini_model: str = DEFAULT_GEMINI_MODEL
     # `repr=False` prevents accidental secret leakage in logs or tracebacks.
     gemini_api_key: str = field(default="", repr=False)
     gnani_api_key: str = field(default="", repr=False)
@@ -64,6 +67,7 @@ class Settings:
             "data_dir": str(self.data_dir),
             "sqlite_db_path": str(self.sqlite_db_path),
             "chroma_db_path": str(self.chroma_db_path),
+            "gemini_model": self.gemini_model,
             "gemini_api_key": mask_secret(self.gemini_api_key),
             "gnani_api_key": mask_secret(self.gnani_api_key),
         }
@@ -93,6 +97,7 @@ class Settings:
                 os.getenv("CHROMA_DB_PATH"),
                 PROJECT_ROOT / "chroma_db",
             ),
+            gemini_model=(os.getenv("GEMINI_MODEL") or "").strip() or DEFAULT_GEMINI_MODEL,
             gemini_api_key=(os.getenv("GEMINI_API_KEY") or "").strip(),
             gnani_api_key=(os.getenv("GNANI_API_KEY") or "").strip(),
         )
