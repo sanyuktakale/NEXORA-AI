@@ -8,6 +8,7 @@ from components.layout import render_header
 from components.navigation import record_page_visit, render_sidebar
 from components.pages import PAGE_RENDERERS, render_home_page
 from config.settings import get_settings
+from database.sqlite_manager import DatabaseError
 from services.workspace_service import WorkspaceService
 from utils.helpers import get_logger
 
@@ -37,13 +38,20 @@ def main() -> None:
 
     try:
         workspace_service = WorkspaceService(settings)
-        workspace_service.ensure_local_directories()
+        workspace_service.initialize_workspace()
         status = workspace_service.get_status()
     except OSError as exc:
         LOGGER.exception("Workspace directory initialization error: %s", exc)
         st.error(
             "Could not prepare local workspace directories (`data/`, `assets/`). "
             "Please check folder permissions and try again."
+        )
+        return
+    except DatabaseError as exc:
+        LOGGER.exception("Workspace SQLite initialization error: %s", exc)
+        st.error(
+            "Could not initialize the local SQLite workspace database. "
+            "Please check file permissions and try again."
         )
         return
     except Exception as exc:  # pragma: no cover - defensive service guard

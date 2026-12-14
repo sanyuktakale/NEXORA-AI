@@ -1,4 +1,4 @@
-"""Home dashboard view for NEXORA AI (Cycle 3)."""
+"""Home dashboard view for NEXORA AI (Cycle 3–4)."""
 
 from __future__ import annotations
 
@@ -25,9 +25,16 @@ def render_home_page(status: WorkspaceStatus) -> None:
         st.markdown("### Welcome to NEXORA AI")
         st.write(
             "Organize your documents, capture personal notes, and prepare your "
-            "knowledge workspace. This Cycle 3 release establishes the dashboard "
-            "and navigation structure; AI, SQLite, and RAG backends will be "
-            "connected in upcoming cycles."
+            "knowledge workspace. Local SQLite workspace persistence is active; "
+            "AI, note editing, and RAG features will be connected in upcoming cycles."
+        )
+        workspace_id_label = (
+            str(status.workspace_id) if status.workspace_id is not None else "Pending"
+        )
+        st.caption(
+            f"Active Workspace: **{status.workspace_name}** | "
+            f"ID: `{workspace_id_label}` | "
+            f"Created: `{status.workspace_created_at}`"
         )
         quick_cols = st.columns(4)
         quick_targets = (
@@ -55,23 +62,26 @@ def render_home_page(status: WorkspaceStatus) -> None:
     with summary_cols[0]:
         render_summary_card(
             label="Documents",
-            value="0",
-            delta="Placeholder (SQLite pending)",
-            caption="Document ingestion and vector indexing are not enabled yet.",
+            value=str(status.document_count),
+            delta="SQLite schema ready",
+            caption="Document upload and vector indexing will be enabled in upcoming cycles.",
         )
     with summary_cols[1]:
         render_summary_card(
             label="Notes",
-            value="0",
-            delta="Placeholder (Storage pending)",
-            caption="Personal note persistence will be connected in a future cycle.",
+            value=str(status.note_count),
+            delta="SQLite schema ready",
+            caption="Note creation and editing will be enabled in an upcoming cycle.",
         )
     with summary_cols[2]:
         render_summary_card(
             label="Workspace Activity",
             value=f"{visits_count} views",
             delta=f"{explored_count}/{len(PAGES)} sections visited",
-            caption="Reflects live navigation activity in this session only.",
+            caption=(
+                f"Workspace #{workspace_id_label} | "
+                f"{status.sqlite_status.get('status', 'SQLite')}"
+            ),
         )
 
     st.markdown("### Workspace Sections")

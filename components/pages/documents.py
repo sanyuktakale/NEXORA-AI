@@ -30,9 +30,9 @@ def render_documents_page(status: WorkspaceStatus) -> None:
     with cols[0]:
         render_summary_card(
             label="Uploaded Files",
-            value="0",
-            delta="No files stored",
-            caption="Awaiting SQLite metadata integration.",
+            value=str(status.document_count),
+            delta="SQLite metadata ready",
+            caption="Document upload workflow will be connected in an upcoming cycle.",
         )
     with cols[1]:
         render_summary_card(
@@ -44,9 +44,9 @@ def render_documents_page(status: WorkspaceStatus) -> None:
     with cols[2]:
         render_summary_card(
             label="Storage Status",
-            value="Planned",
+            value="Connected" if status.workspace_id is not None else "Planned",
             delta=str(status.sqlite_status.get("backend", "SQLite")),
-            caption=f"Local data directory: {status.data_dir}",
+            caption=f"Workspace #{status.workspace_id or '-'} | Data dir: {status.data_dir}",
         )
 
     render_empty_state(

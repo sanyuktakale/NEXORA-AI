@@ -52,9 +52,9 @@ def render_summary_card(
 def render_overview() -> None:
     """Render a concise summary of the layered NEXORA AI architecture."""
     st.info(
-        "Cycle 1–3 foundation active: Python environment, modular architecture, "
-        "and Streamlit dashboard navigation are running. AI, RAG, and database "
-        "features will be added in upcoming cycles."
+        "Cycle 1–4 foundation active: Python environment, modular architecture, "
+        "Streamlit dashboard navigation, and SQLite workspace persistence are running. "
+        "AI, RAG, and ChromaDB features will be added in upcoming cycles."
     )
 
     col1, col2, col3 = st.columns(3)
@@ -103,7 +103,7 @@ def render_architecture_overview() -> None:
         """
 | Integration | Module Boundary | Status |
 | :--- | :--- | :--- |
-| SQLite | `database/sqlite_manager.py` | Placeholder |
+| SQLite | `database/sqlite_manager.py` | Active (Cycle 4) |
 | ChromaDB | `database/vector_store.py` | Placeholder |
 | Gemini LLM | `services/ai_service.py` | Placeholder |
 | RAG Pipeline | `services/knowledge_service.py` | Placeholder |
@@ -122,12 +122,15 @@ def render_environment_status(status: WorkspaceStatus) -> None:
             "app_port": status.app_port,
             "python_version": status.python_version,
             "data_dir": status.data_dir,
+            "workspace_id": status.workspace_id,
+            "workspace_name": status.workspace_name,
+            "workspace_created_at": status.workspace_created_at,
             "gemini_api_key": "Configured" if status.gemini_configured else "Not configured",
             "gnani_api_key": "Configured" if status.gnani_configured else "Not configured",
         }
     )
 
-    st.markdown("#### Planned Storage Boundaries")
+    st.markdown("#### Storage Boundaries")
     st.write(
         {
             "sqlite": status.sqlite_status,
