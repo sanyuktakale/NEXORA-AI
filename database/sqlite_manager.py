@@ -41,12 +41,13 @@ _SCHEMA_STATEMENTS: tuple[str, ...] = (
     """
     CREATE TABLE IF NOT EXISTS documents (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
+        document_uid TEXT NOT NULL UNIQUE,
         workspace_id INTEGER NOT NULL,
         filename TEXT NOT NULL,
         file_type TEXT NOT NULL,
         file_path TEXT NOT NULL,
         file_size_bytes INTEGER NOT NULL DEFAULT 0,
-        status TEXT NOT NULL DEFAULT 'pending',
+        status TEXT NOT NULL DEFAULT 'uploaded',
         created_at TEXT NOT NULL,
         updated_at TEXT NOT NULL,
         FOREIGN KEY (workspace_id) REFERENCES workspaces(id) ON DELETE CASCADE
@@ -78,6 +79,35 @@ class WorkspaceRecord:
     updated_at: str
 
 
+@dataclass(frozen=True)
+class NoteRecord:
+    """Persisted personal note loaded from SQLite."""
+
+    id: int
+    workspace_id: int
+    title: str
+    content: str
+    tags: str
+    created_at: str
+    updated_at: str
+
+
+@dataclass(frozen=True)
+class DocumentRecord:
+    """Persisted uploaded document metadata loaded from SQLite."""
+
+    id: int
+    document_uid: str
+    workspace_id: int
+    filename: str
+    file_type: str
+    file_path: str
+    file_size_bytes: int
+    status: str
+    created_at: str
+    updated_at: str
+
+
 def _utc_now_iso() -> str:
     """Return a consistent UTC ISO-8601 timestamp string."""
     return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
@@ -89,6 +119,35 @@ def _row_to_workspace(row: sqlite3.Row) -> WorkspaceRecord:
         id=int(row["id"]),
         workspace_key=str(row["workspace_key"]),
         name=str(row["name"]),
+        created_at=str(row["created_at"]),
+        updated_at=str(row["updated_at"]),
+    )
+
+
+def _row_to_note(row: sqlite3.Row) -> NoteRecord:
+    """Convert a SQLite row into a typed `NoteRecord`."""
+    return NoteRecord(
+        id=int(row["id"]),
+        workspace_id=int(row["workspace_id"]),
+        title=str(row["title"]),
+        content=str(row["content"]),
+        tags=str(row["tags"]),
+        created_at=str(row["created_at"]),
+        updated_at=str(row["updated_at"]),
+    )
+
+
+def _row_to_document(row: sqlite3.Row) -> DocumentRecord:
+    """Convert a SQLite row into a typed `DocumentRecord`."""
+    return DocumentRecord(
+        id=int(row["id"]),
+        document_uid=str(row["document_uid"]),
+        workspace_id=int(row["workspace_id"]),
+        filename=str(row["filename"]),
+        file_type=str(row["file_type"]),
+        file_path=str(row["file_path"]),
+        file_size_bytes=int(row["file_size_bytes"]),
+        status=str(row["status"]),
         created_at=str(row["created_at"]),
         updated_at=str(row["updated_at"]),
     )
@@ -134,6 +193,29 @@ class SQLiteManager:
         with self.get_connection() as conn:
             for statement in _SCHEMA_STATEMENTS:
                 conn.execute(statement)
+            self._migrate_documents_table(conn)
+
+    def _migrate_documents_table(self, conn: sqlite3.Connection) -> None:
+        """Non-destructively add `document_uid` to pre-existing Cycle 4 databases."""
+        cols = conn.execute("PRAGMA table_info(documents)").fetchall()
+        col_names = {str(row["name"]) for row in cols}
+        if "document_uid" not in col_names:
+            conn.execute(
+                "ALTER TABLE documents ADD COLUMN document_uid TEXT NOT NULL DEFAULT ''"
+            )
+            conn.execute(
+                """
+                UPDATE documents
+                SET document_uid = 'doc_legacy_' || id
+                WHERE document_uid = ''
+                """
+            )
+        conn.execute(
+            """
+            CREATE UNIQUE INDEX IF NOT EXISTS idx_documents_document_uid
+            ON documents(document_uid)
+            """
+        )
 
     def get_table_names(self) -> list[str]:
         """Return user-created table names in the SQLite database."""
@@ -267,12 +349,221 @@ class SQLiteManager:
             "documents": int(docs_row["total"]) if docs_row is not None else 0,
         }
 
+    def create_note(
+        self,
+        workspace_id: int,
+        title: str,
+        content: str,
+        tags: str = "",
+    ) -> NoteRecord:
+        """Insert a new note into SQLite and return the persisted record."""
+        now = _utc_now_iso()
+        with self.get_connection() as conn:
+            cursor = conn.execute(
+                """
+                INSERT INTO notes (workspace_id, title, content, tags, created_at, updated_at)
+                VALUES (?, ?, ?, ?, ?, ?)
+                """,
+                (workspace_id, title, content, tags, now, now),
+            )
+            note_id = cursor.lastrowid
+            row = conn.execute(
+                """
+                SELECT id, workspace_id, title, content, tags, created_at, updated_at
+                FROM notes
+                WHERE id = ? AND workspace_id = ?
+                """,
+                (note_id, workspace_id),
+            ).fetchone()
+
+        if row is None:
+            raise DatabaseError("Failed to load newly created note.")
+        return _row_to_note(row)
+
+    def list_notes(self, workspace_id: int) -> list[NoteRecord]:
+        """Return all notes in a workspace ordered from newest update to oldest."""
+        with self.get_connection() as conn:
+            rows = conn.execute(
+                """
+                SELECT id, workspace_id, title, content, tags, created_at, updated_at
+                FROM notes
+                WHERE workspace_id = ?
+                ORDER BY updated_at DESC, id DESC
+                """,
+                (workspace_id,),
+            ).fetchall()
+        return [_row_to_note(row) for row in rows]
+
+    def get_note_by_id(self, workspace_id: int, note_id: int) -> NoteRecord | None:
+        """Fetch a single note by ID scoped to `workspace_id`."""
+        with self.get_connection() as conn:
+            row = conn.execute(
+                """
+                SELECT id, workspace_id, title, content, tags, created_at, updated_at
+                FROM notes
+                WHERE id = ? AND workspace_id = ?
+                """,
+                (note_id, workspace_id),
+            ).fetchone()
+        return _row_to_note(row) if row is not None else None
+
+    def update_note(
+        self,
+        workspace_id: int,
+        note_id: int,
+        title: str,
+        content: str,
+        tags: str = "",
+    ) -> NoteRecord | None:
+        """Update an existing note's fields and `updated_at` timestamp."""
+        now = _utc_now_iso()
+        with self.get_connection() as conn:
+            cursor = conn.execute(
+                """
+                UPDATE notes
+                SET title = ?, content = ?, tags = ?, updated_at = ?
+                WHERE id = ? AND workspace_id = ?
+                """,
+                (title, content, tags, now, note_id, workspace_id),
+            )
+            if cursor.rowcount == 0:
+                return None
+            row = conn.execute(
+                """
+                SELECT id, workspace_id, title, content, tags, created_at, updated_at
+                FROM notes
+                WHERE id = ? AND workspace_id = ?
+                """,
+                (note_id, workspace_id),
+            ).fetchone()
+        return _row_to_note(row) if row is not None else None
+
+    def delete_note(self, workspace_id: int, note_id: int) -> bool:
+        """Delete a note by ID scoped to `workspace_id`. Return True if removed."""
+        with self.get_connection() as conn:
+            cursor = conn.execute(
+                "DELETE FROM notes WHERE id = ? AND workspace_id = ?",
+                (note_id, workspace_id),
+            )
+            return cursor.rowcount > 0
+
+    def create_document(
+        self,
+        workspace_id: int,
+        document_uid: str,
+        filename: str,
+        file_type: str,
+        file_path: str,
+        file_size_bytes: int,
+        status: str = "uploaded",
+    ) -> DocumentRecord:
+        """Insert document metadata into SQLite and return the persisted record."""
+        now = _utc_now_iso()
+        with self.get_connection() as conn:
+            cursor = conn.execute(
+                """
+                INSERT INTO documents (
+                    document_uid,
+                    workspace_id,
+                    filename,
+                    file_type,
+                    file_path,
+                    file_size_bytes,
+                    status,
+                    created_at,
+                    updated_at
+                )
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    document_uid,
+                    workspace_id,
+                    filename,
+                    file_type,
+                    file_path,
+                    file_size_bytes,
+                    status,
+                    now,
+                    now,
+                ),
+            )
+            doc_id = cursor.lastrowid
+            row = conn.execute(
+                """
+                SELECT id, document_uid, workspace_id, filename, file_type,
+                       file_path, file_size_bytes, status, created_at, updated_at
+                FROM documents
+                WHERE id = ? AND workspace_id = ?
+                """,
+                (doc_id, workspace_id),
+            ).fetchone()
+
+        if row is None:
+            raise DatabaseError("Failed to load newly created document metadata.")
+        return _row_to_document(row)
+
+    def list_documents(self, workspace_id: int) -> list[DocumentRecord]:
+        """Return all uploaded documents in a workspace ordered newest first."""
+        with self.get_connection() as conn:
+            rows = conn.execute(
+                """
+                SELECT id, document_uid, workspace_id, filename, file_type,
+                       file_path, file_size_bytes, status, created_at, updated_at
+                FROM documents
+                WHERE workspace_id = ?
+                ORDER BY created_at DESC, id DESC
+                """,
+                (workspace_id,),
+            ).fetchall()
+        return [_row_to_document(row) for row in rows]
+
+    def get_document_by_id(
+        self, workspace_id: int, document_id: int
+    ) -> DocumentRecord | None:
+        """Fetch document metadata by primary key ID scoped to `workspace_id`."""
+        with self.get_connection() as conn:
+            row = conn.execute(
+                """
+                SELECT id, document_uid, workspace_id, filename, file_type,
+                       file_path, file_size_bytes, status, created_at, updated_at
+                FROM documents
+                WHERE id = ? AND workspace_id = ?
+                """,
+                (document_id, workspace_id),
+            ).fetchone()
+        return _row_to_document(row) if row is not None else None
+
+    def get_document_by_uid(
+        self, workspace_id: int, document_uid: str
+    ) -> DocumentRecord | None:
+        """Fetch document metadata by unique `document_uid` scoped to `workspace_id`."""
+        with self.get_connection() as conn:
+            row = conn.execute(
+                """
+                SELECT id, document_uid, workspace_id, filename, file_type,
+                       file_path, file_size_bytes, status, created_at, updated_at
+                FROM documents
+                WHERE document_uid = ? AND workspace_id = ?
+                """,
+                (document_uid, workspace_id),
+            ).fetchone()
+        return _row_to_document(row) if row is not None else None
+
+    def delete_document(self, workspace_id: int, document_id: int) -> bool:
+        """Delete document metadata by ID scoped to `workspace_id`."""
+        with self.get_connection() as conn:
+            cursor = conn.execute(
+                "DELETE FROM documents WHERE id = ? AND workspace_id = ?",
+                (document_id, workspace_id),
+            )
+            return cursor.rowcount > 0
+
     def describe(self) -> dict[str, str | bool]:
         """Return safe metadata about the local SQLite database file."""
         exists = self.db_path.exists()
         return {
             "backend": "SQLite",
-            "status": "Connected (Cycle 4 active)" if exists else "Ready (uninitialized)",
+            "status": "Connected (SQLite active)" if exists else "Ready (uninitialized)",
             "path": str(self.db_path),
             "exists": exists,
         }
