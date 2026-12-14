@@ -19,7 +19,7 @@ from streamlit.testing.v1 import AppTest
 from components.navigation import NAV_STATE_KEY
 from config.settings import PROJECT_ROOT, Settings, reset_settings_cache
 from database.sqlite_manager import SQLiteManager
-from database.vector_store import VectorStoreManager
+from database.vector_store import VectorStoreError, VectorStoreManager
 from services.ai_service import AIConfigurationError, AIProviderError, AIService
 from services.chunking_service import TextChunker
 from services.document_service import DocumentService
@@ -29,6 +29,7 @@ from services.pdf_service import PDFProcessingService
 from services.rag_service import (
     INSUFFICIENT_CONTEXT_MESSAGE,
     RAGError,
+    RAGResult,
     RAGRetrievalError,
     RAGService,
     RAGValidationError,
@@ -596,6 +597,261 @@ class TestRAGPipeline(unittest.TestCase):
                         "AI Chat" in h.value
                         for h in list(app.subheader) + list(app.header) + list(app.markdown)
                     )
+                )
+                reset_settings_cache()
+
+    def test_ask_documents_ui_clears_stale_answer_across_success_and_failure_flows(
+        self,
+    ) -> None:
+        fake_embed_model = _KeywordAwareFakeEmbeddingModel()
+
+        class _SequencedModels:
+            def __init__(self) -> None:
+                self.turn = 0
+
+            def generate_content(self, *, model, contents, config):
+                self.turn += 1
+                if self.turn == 1:
+                    return SimpleNamespace(text="First grounded answer [Source 1].")
+                if self.turn == 2:
+                    return SimpleNamespace(text="Second grounded answer [Source 1].")
+                if self.turn == 3:
+                    raise genai_errors.ClientError(
+                        429,
+                        {"error": {"message": "Rate limit exceeded"}},
+                        None,
+                    )
+                return SimpleNamespace(text="Recovered grounded answer [Source 1].")
+
+            def list(self):
+                return []
+
+        sequenced_models = _SequencedModels()
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            settings = Settings(
+                app_name="NEXORA AI",
+                app_env="test",
+                app_port=8501,
+                data_dir=tmp_path / "data",
+                assets_dir=tmp_path / "assets",
+                sqlite_db_path=tmp_path / "data" / "nexora.db",
+                chroma_db_path=tmp_path / "chroma_db",
+                gemini_model="gemini-2.5-flash",
+                embedding_model=DEFAULT_EMBEDDING_MODEL,
+                chunk_size=140,
+                chunk_overlap=25,
+                rag_top_k=5,
+                gemini_api_key="test-ui-key-seq",
+            )
+            ws_svc = WorkspaceService(settings)
+            ws = ws_svc.initialize_workspace()
+            doc_svc = DocumentService(
+                ws_svc.sqlite_manager,
+                settings.data_dir / "documents",
+                vector_store=ws_svc.vector_store,
+            )
+            pdf_svc = PDFProcessingService(ws_svc.sqlite_manager, doc_svc)
+            idx_svc = VectorIndexingService(
+                ws_svc.sqlite_manager,
+                ws_svc.vector_store,
+                TextChunker(chunk_size=140, chunk_overlap=25),
+                EmbeddingService(model_name=DEFAULT_EMBEDDING_MODEL, model=fake_embed_model),
+            )
+            doc = self._upload_process_index(
+                ws.id,
+                doc_svc,
+                pdf_svc,
+                idx_svc,
+                "seq_guide.pdf",
+                ["SQLite stores workspace state reliably."],
+            )
+            fake_client = SimpleNamespace(models=sequenced_models)
+            saved_chat = [{"role": "user", "content": "Preserve me"}]
+
+            with patch("config.settings.get_settings", return_value=settings), patch(
+                "app.get_settings", return_value=settings
+            ), patch.object(
+                EmbeddingService, "_load_model", return_value=fake_embed_model
+            ), patch.object(
+                AIService, "_get_client", return_value=fake_client
+            ):
+                reset_settings_cache()
+                app = AppTest.from_file(str(PROJECT_ROOT / "app.py"))
+                app.session_state[NAV_STATE_KEY] = "Ask My Documents"
+                app.session_state["nexora_ai_chat_history"] = list(saved_chat)
+                app = app.run(timeout=15)
+                self.assertFalse(app.exception)
+                # No stale/mismatch warnings on valid indexed document.
+                self.assertEqual(len(app.warning), 0)
+
+                scope_box = next(s for s in app.selectbox if s.key == "ask_docs_scope_select")
+                doc_option = next(opt for opt in scope_box.options if doc.document_uid in opt)
+                scope_box.set_value(doc_option)
+                top_k_slider = next(s for s in app.slider if s.key == "ask_docs_top_k")
+                top_k_slider.set_value(3)
+
+                # A: Success -> Success
+                next(t for t in app.text_input if t.key == "ask_docs_question_input").set_value("First question?")
+                next(b for b in app.button if b.label == "Ask My Documents").click()
+                app = app.run(timeout=15)
+                self.assertFalse(app.exception)
+                self.assertEqual(len(app.error), 0)
+                self.assertTrue(any("First grounded answer" in m.value for m in app.markdown))
+
+                next(t for t in app.text_input if t.key == "ask_docs_question_input").set_value("Second question?")
+                next(b for b in app.button if b.label == "Ask My Documents").click()
+                app = app.run(timeout=15)
+                self.assertFalse(app.exception)
+                self.assertEqual(len(app.error), 0)
+                self.assertFalse(any("First grounded answer" in m.value for m in app.markdown))
+                self.assertTrue(any("Second grounded answer" in m.value for m in app.markdown))
+
+                # B: Success -> Failed (AIServiceError): stale answer and sources must be cleared!
+                next(t for t in app.text_input if t.key == "ask_docs_question_input").set_value("Failing question?")
+                next(b for b in app.button if b.label == "Ask My Documents").click()
+                app = app.run(timeout=15)
+                self.assertFalse(app.exception)
+                self.assertEqual(len(app.error), 1)
+                self.assertIn("quota", app.error[0].value.lower())
+                self.assertNotIn("nexora_rag_last_result", app.session_state)
+                self.assertFalse(any("Second grounded answer" in m.value for m in app.markdown))
+                self.assertFalse(any("seq_guide.pdf" in e.label for e in app.expander))
+                # Unrelated chat history and selected scope/top-k remain intact.
+                self.assertEqual(app.session_state["nexora_ai_chat_history"], saved_chat)
+                self.assertEqual(
+                    next(s for s in app.selectbox if s.key == "ask_docs_scope_select").value,
+                    doc_option,
+                )
+                self.assertEqual(next(s for s in app.slider if s.key == "ask_docs_top_k").value, 3)
+
+                # C: Failed -> Success: previous error clears and new answer renders.
+                next(t for t in app.text_input if t.key == "ask_docs_question_input").set_value("Recovered question?")
+                next(b for b in app.button if b.label == "Ask My Documents").click()
+                app = app.run(timeout=15)
+                self.assertFalse(app.exception)
+                self.assertEqual(len(app.error), 0)
+                self.assertTrue(any("Recovered grounded answer" in m.value for m in app.markdown))
+
+                # D: Simulated RAGRetrievalError clears previous recovered answer cleanly.
+                with patch.object(
+                    VectorStoreManager,
+                    "query_similar_chunks",
+                    side_effect=VectorStoreError("ChromaDB retrieval error"),
+                ):
+                    next(t for t in app.text_input if t.key == "ask_docs_question_input").set_value("Retrieval fail?")
+                    next(b for b in app.button if b.label == "Ask My Documents").click()
+                    app = app.run(timeout=15)
+                self.assertFalse(app.exception)
+                self.assertEqual(len(app.error), 1)
+                self.assertIn("retrieve document chunks", app.error[0].value.lower())
+                self.assertNotIn("nexora_rag_last_result", app.session_state)
+                self.assertFalse(any("Recovered grounded answer" in m.value for m in app.markdown))
+                reset_settings_cache()
+
+    def test_ask_documents_ui_missing_key_and_stale_index_warnings(self) -> None:
+        fake_embed_model = _KeywordAwareFakeEmbeddingModel()
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            settings = Settings(
+                app_name="NEXORA AI",
+                app_env="test",
+                app_port=8501,
+                data_dir=tmp_path / "data",
+                assets_dir=tmp_path / "assets",
+                sqlite_db_path=tmp_path / "data" / "nexora.db",
+                chroma_db_path=tmp_path / "chroma_db",
+                gemini_model="gemini-2.5-flash",
+                embedding_model=DEFAULT_EMBEDDING_MODEL,
+                chunk_size=140,
+                chunk_overlap=25,
+                rag_top_k=5,
+                gemini_api_key="",
+            )
+            ws_svc = WorkspaceService(settings)
+            ws = ws_svc.initialize_workspace()
+            doc_svc = DocumentService(
+                ws_svc.sqlite_manager,
+                settings.data_dir / "documents",
+                vector_store=ws_svc.vector_store,
+            )
+            pdf_svc = PDFProcessingService(ws_svc.sqlite_manager, doc_svc)
+            idx_svc = VectorIndexingService(
+                ws_svc.sqlite_manager,
+                ws_svc.vector_store,
+                TextChunker(chunk_size=140, chunk_overlap=25),
+                EmbeddingService(model_name=DEFAULT_EMBEDDING_MODEL, model=fake_embed_model),
+            )
+            doc = self._upload_process_index(
+                ws.id,
+                doc_svc,
+                pdf_svc,
+                idx_svc,
+                "stale_check.pdf",
+                ["SQLite stores workspace state reliably."],
+            )
+            # Mark vectors stale via updated extraction so warning logic is exercised.
+            ws_svc.sqlite_manager.save_document_extraction(
+                workspace_id=ws.id,
+                document_id=doc.id,
+                document_uid=doc.document_uid,
+                processed_hash="updated_hash",
+                pages=[(1, "SQLite updated text.")],
+                total_page_count=1,
+            )
+            # Also simulate mismatched stored embedding model metadata.
+            ws_svc.sqlite_manager.save_document_indexing_status(
+                ws.id,
+                doc.id,
+                vector_status="stale",
+                vector_chunk_count=doc.vector_chunk_count,
+                indexed_hash=doc.indexed_hash,
+                embedding_model="legacy-other-model",
+            )
+
+            with patch("config.settings.get_settings", return_value=settings), patch(
+                "app.get_settings", return_value=settings
+            ), patch.object(
+                EmbeddingService, "_load_model", return_value=fake_embed_model
+            ):
+                reset_settings_cache()
+                app = AppTest.from_file(str(PROJECT_ROOT / "app.py"))
+                app.session_state[NAV_STATE_KEY] = "Ask My Documents"
+                # Seed a stale previous RAGResult to confirm missing-key submission clears it.
+                app.session_state["nexora_rag_last_result"] = RAGResult(
+                    question="Old question?",
+                    answer="Previous cached answer that must disappear.",
+                    sources=[],
+                    scope_type="workspace",
+                    scope_label="All indexed documents in active workspace",
+                    scoped_document_ids=[],
+                    scoped_document_uids=[],
+                    top_k=5,
+                    retrieved_count=0,
+                    context_char_count=0,
+                    model="gemini-2.5-flash",
+                    has_context=True,
+                    insufficient_context=False,
+                )
+                app = app.run(timeout=15)
+                self.assertFalse(app.exception)
+                self.assertTrue(
+                    any("Previous cached answer" in m.value for m in app.markdown)
+                )
+                warnings_text = " ".join(w.value.lower() for w in app.warning)
+                self.assertIn("gemini api key is not configured", warnings_text)
+                self.assertIn("outdated", warnings_text)
+                self.assertIn("mismatch", warnings_text)
+
+                next(t for t in app.text_input if t.key == "ask_docs_question_input").set_value("Any answer?")
+                next(b for b in app.button if b.label == "Ask My Documents").click()
+                app = app.run(timeout=15)
+                self.assertFalse(app.exception)
+                self.assertEqual(len(app.error), 1)
+                self.assertIn("gemini api key is missing", app.error[0].value.lower())
+                self.assertNotIn("nexora_rag_last_result", app.session_state)
+                self.assertFalse(
+                    any("Previous cached answer" in m.value for m in app.markdown)
                 )
                 reset_settings_cache()
 

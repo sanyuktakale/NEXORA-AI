@@ -27,6 +27,46 @@ _RAG_RESULT_KEY = "nexora_rag_last_result"
 _RAG_ERROR_KEY = "nexora_rag_last_error"
 
 
+def _render_scope_index_warnings(
+    indexed_docs: list,
+    selected_doc_id: int | None,
+    active_embedding_model: str,
+) -> None:
+    """Warn when in-scope indexed documents are stale, unprocessed, or use another embedding model."""
+    docs_in_scope = (
+        [doc for doc in indexed_docs if doc.id == selected_doc_id]
+        if selected_doc_id is not None
+        else indexed_docs
+    )
+    if not docs_in_scope:
+        return
+
+    stale_names = [
+        doc.filename
+        for doc in docs_in_scope
+        if doc.vector_status == "stale" or doc.status != "processed"
+    ]
+    mismatch_names = [
+        doc.filename
+        for doc in docs_in_scope
+        if doc.embedding_model and doc.embedding_model != active_embedding_model
+    ]
+
+    if stale_names:
+        st.warning(
+            "Indexed vectors may be outdated for: "
+            + ", ".join(stale_names)
+            + ". Re-process or re-index them in My Documents for updated results."
+        )
+    if mismatch_names:
+        st.warning(
+            "Embedding model mismatch for: "
+            + ", ".join(mismatch_names)
+            + f" (active query model is `{active_embedding_model}`). "
+            "Re-index in My Documents to align embeddings."
+        )
+
+
 def _get_rag_service(provided: RAGService | None) -> RAGService:
     """Return the injected `RAGService` or build one from current settings."""
     if provided is not None:
@@ -138,6 +178,11 @@ def render_ask_documents_page(
             value=service.default_top_k,
             key="ask_docs_top_k",
         )
+        _render_scope_index_warnings(
+            indexed_docs,
+            selected_doc_id,
+            service.embedding_model,
+        )
         with st.form("ask_documents_form", clear_on_submit=False):
             question = st.text_input(
                 "Question",
@@ -164,6 +209,9 @@ def render_ask_documents_page(
         st.rerun()
 
     if submitted:
+        # Clear any prior answer and error before starting the new request so a
+        # failure never leaves a stale RAG answer or stale sources displayed.
+        st.session_state.pop(_RAG_RESULT_KEY, None)
         st.session_state.pop(_RAG_ERROR_KEY, None)
         try:
             with st.spinner("Retrieving relevant document chunks and asking Gemini..."):
