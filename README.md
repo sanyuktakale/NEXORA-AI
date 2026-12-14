@@ -4,7 +4,7 @@
 
 NEXORA AI is a beginner-friendly Python and Streamlit project designed to become a personal knowledge workspace where you can organize notes and documents and query them using AI in future cycles.
 
-> **Current status (Cycle 2):** Modular Python and Streamlit application architecture is established (`config/`, `components/`, `services/`, `database/`, `utils/`, `tests/`, `assets/`, `data/`). Future integrations (SQLite, Gemini, ChromaDB, RAG, and Gnani) are scaffolded as placeholders and are not implemented yet.
+> **Current status (Cycle 3):** Streamlit dashboard and 7-section sidebar navigation are active (`Home`, `AI Chat`, `My Documents`, `Notes`, `Ask My Documents`, `Voice Assistant`, `AI Tools`). Future integrations (SQLite, Gemini, ChromaDB, RAG, and Gnani) remain scaffolded as placeholders and are not implemented yet.
 
 ## Purpose
 
@@ -12,11 +12,12 @@ The goal of NEXORA AI is to build a clean, modular personal knowledge assistant 
 
 1. Start with a solid Git workflow and reproducible Python environment (Cycle 1).
 2. Establish a clean, modular Python and Streamlit architecture with separated UI, service, config, and storage layers (Cycle 2).
-3. Gradually add document management, local persistence, vector search, and AI-powered knowledge features in later cycles.
+3. Build the Streamlit dashboard and workspace navigation (`Home`, `AI Chat`, `My Documents`, `Notes`, `Ask My Documents`, `Voice Assistant`, `AI Tools`) with clean placeholder views (Cycle 3).
+4. Gradually add document management, local persistence, vector search, and AI-powered knowledge features in later cycles.
 
 ## Planned Features (Future Cycles)
 
-These features are planned for upcoming development cycles and are **not** included in Cycle 1:
+These features are planned for upcoming development cycles and are **not** active yet:
 
 - Personal document and note ingestion
 - Local vector storage and retrieval (RAG)
@@ -25,7 +26,7 @@ These features are planned for upcoming development cycles and are **not** inclu
 
 ## Tech Stack
 
-**Active in Cycle 1 & Cycle 2:**
+**Active in Cycle 1–3:**
 - **Language:** Python 3.11+ (Python 3.12 recommended)
 - **UI Framework:** Streamlit (`streamlit>=1.40.0,<2.0.0`)
 - **Configuration:** `python-dotenv` (`python-dotenv>=1.0.0,<2.0.0`) with `.env.example` and `config/settings.py`
@@ -48,10 +49,19 @@ NEXORA-AI/
 ├── app.py                    # Main Streamlit entry point and page routing
 ├── requirements.txt          # Minimal bounded Python dependencies
 ├── assets/                   # Static UI assets (logo, icons, styles)
-├── components/               # Reusable Streamlit UI and sidebar navigation
+├── components/               # Reusable Streamlit UI, sidebar navigation, and page views
 │   ├── __init__.py
 │   ├── layout.py
-│   └── navigation.py
+│   ├── navigation.py
+│   └── pages/                # Dedicated view module per workspace navigation section
+│       ├── __init__.py
+│       ├── ai_chat.py
+│       ├── ai_tools.py
+│       ├── ask_documents.py
+│       ├── documents.py
+│       ├── home.py
+│       ├── notes.py
+│       └── voice_assistant.py
 ├── config/                   # Centralized environment and path settings
 │   ├── __init__.py
 │   └── settings.py
@@ -75,13 +85,13 @@ NEXORA-AI/
     └── helpers.py
 ```
 
-## Architecture Overview (Cycle 2)
+## Architecture Overview (Cycle 2–3)
 
 NEXORA AI follows a layered, circular-import-free architecture so UI code remains separate from business logic and future storage/AI integrations:
 
-- **`app.py`**: Thin Streamlit entry point that loads settings, initializes `WorkspaceService`, renders the sidebar/header, and routes between pages.
+- **`app.py`**: Thin Streamlit entry point that loads settings, initializes `WorkspaceService`, renders the sidebar/header, handles startup/rendering errors safely, and dispatches to the active page view.
 - **`config/`**: Loads `.env` safely via `python-dotenv` into an immutable `Settings` dataclass (`get_settings()`), applying safe defaults and masking API keys in summaries/logs.
-- **`components/`**: Pure Streamlit presentation modules (`navigation.py`, `layout.py`) with no direct `.env` parsing or database calls.
+- **`components/`**: Pure Streamlit presentation modules (`navigation.py`, `layout.py`, and `components/pages/*`) managing branded sidebar navigation, session-state routing, and dedicated views for `Home`, `AI Chat`, `My Documents`, `Notes`, `Ask My Documents`, `Voice Assistant`, and `AI Tools`.
 - **`services/`**: UI-agnostic Python modules (`WorkspaceService` plus placeholders `AIService`, `KnowledgeService`, `SpeechService` for future Gemini, RAG, and Gnani integrations). Must not import `streamlit`.
 - **`database/`**: Storage boundary placeholders (`SQLiteManager`, `VectorStoreManager`) prepared for future SQLite and ChromaDB persistence without creating schemas prematurely.
 - **`utils/`**: Standard-library helpers (`helpers.py`) shared across layers without introducing circular dependencies.
