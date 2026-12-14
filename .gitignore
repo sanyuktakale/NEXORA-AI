@@ -55,6 +55,7 @@ htmlcov/
 *.sqlite3-journal
 
 # Vector database and machine learning artifacts
+.chroma/
 chroma/
 chroma_db/
 vector_store/

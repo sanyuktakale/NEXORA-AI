@@ -8,6 +8,7 @@ dependencies.
 from __future__ import annotations
 
 from datetime import datetime
+import hashlib
 import logging
 from pathlib import Path
 from zoneinfo import ZoneInfo
@@ -32,6 +33,47 @@ def parse_port(raw_value: str | None, default: int = 8501) -> int:
     if 1 <= port <= 65535:
         return port
     return default
+
+
+def parse_positive_int(
+    raw_value: str | None,
+    default: int,
+    *,
+    minimum: int = 1,
+    maximum: int | None = None,
+) -> int:
+    """Safely parse a bounded positive integer string, falling back to `default`."""
+    if not raw_value:
+        return default
+    try:
+        parsed = int(raw_value.strip())
+    except ValueError:
+        return default
+    if parsed < minimum:
+        return default
+    if maximum is not None and parsed > maximum:
+        return default
+    return parsed
+
+
+def parse_non_negative_int(
+    raw_value: str | None,
+    default: int,
+    *,
+    maximum: int | None = None,
+) -> int:
+    """Safely parse a bounded non-negative integer string, falling back to `default`."""
+    return parse_positive_int(
+        raw_value,
+        default,
+        minimum=0,
+        maximum=maximum,
+    )
+
+
+def compute_text_sha256(text: str) -> str:
+    """Compute a deterministic SHA-256 hex digest for UTF-8 text."""
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
 
 def parse_bool(raw_value: str | None, default: bool = False) -> bool:

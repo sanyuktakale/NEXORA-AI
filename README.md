@@ -4,7 +4,7 @@
 
 NEXORA AI is a beginner-friendly Python and Streamlit project designed to become a personal knowledge workspace where you can organize notes and documents and query them using AI in future cycles.
 
-> **Current status (Cycle 7):** Streamlit dashboard, 7-section sidebar navigation, persistent local SQLite storage (`data/nexora.db`), Notes CRUD, safe PDF/TXT document uploads (`data/documents/`), page-by-page PDF text extraction (`pypdf`), and the Gemini-powered **AI Chat** (`google-genai`) are active. OCR, RAG, embeddings, ChromaDB, and Gnani remain scheduled for future cycles.
+> **Current status (Cycle 8):** Streamlit dashboard, 7-section sidebar navigation, persistent local SQLite storage (`data/nexora.db`), Notes CRUD, safe PDF/TXT document uploads (`data/documents/`), page-by-page PDF text extraction (`pypdf`), overlapping text chunking, local `sentence-transformers` embeddings (`all-MiniLM-L6-v2`), persistent ChromaDB vector storage (`chroma_db/`), and the Gemini-powered **AI Chat** (`google-genai`) are active. Full semantic RAG search/Q&A (Cycle 10), OCR, and Gnani remain scheduled for future cycles.
 
 ## Purpose
 
@@ -17,30 +17,33 @@ The goal of NEXORA AI is to build a clean, modular personal knowledge assistant 
 5. Implement Notes CRUD and safe PDF/TXT document upload, validation, and local storage under `data/documents/` (Cycle 5).
 6. Connect the Gemini-powered AI Chat assistant via the official `google-genai` SDK (Cycle 6).
 7. Add page-by-page PDF text extraction (`pypdf`), whitespace normalization, status/error tracking, and per-page persistence in SQLite (Cycle 7).
-8. Gradually add vector search (ChromaDB/RAG) and speech features in later cycles.
+8. Add configurable overlapping chunking (`TextChunker`), local Sentence Transformer embeddings (`all-MiniLM-L6-v2`), and persistent ChromaDB vector storage (`chroma_db/`) without enabling semantic RAG retrieval yet (Cycle 8).
+9. Gradually add semantic RAG retrieval/Q&A (Cycle 10) and speech features in later cycles.
 
 ## Planned Features (Future Cycles)
 
 These features are planned for upcoming development cycles and are **not** active yet:
 
 - Personal document and note ingestion (OCR for scanned PDFs pending)
-- Local vector storage and retrieval (ChromaDB / RAG)
+- Semantic vector search & RAG retrieval over indexed chunks (Cycle 10)
 - AI question-answering over personal knowledge
 - Voice/speech support and workspace customization
 
 ## Tech Stack
 
-**Active in Cycle 1–7:**
+**Active in Cycle 1–8:**
 - **Language:** Python 3.11+ (Python 3.12 recommended)
 - **UI Framework:** Streamlit (`streamlit>=1.40.0,<2.0.0`)
 - **AI / LLM:** Google GenAI Python SDK (`google-genai>=1.0.0,<2.0.0`) using Gemini (`gemini-2.5-flash` default)
 - **PDF Processing:** PyPDF (`pypdf>=5.0.0,<7.0.0`) for page-by-page text extraction (text PDFs only; OCR is not supported yet)
+- **Embeddings:** Sentence Transformers (`sentence-transformers>=3.0.0,<7.0.0`) using `all-MiniLM-L6-v2` (384-dimensional normalized vectors)
+- **Vector Storage:** ChromaDB (`chromadb>=1.0.0,<2.0.0`) persistent local storage (`chroma_db/`, collection `nexora_documents`)
 - **Database:** Python built-in `sqlite3` (`database/sqlite_manager.py`, stored locally in `data/nexora.db`)
 - **Configuration:** `python-dotenv` (`python-dotenv>=1.0.0,<2.0.0`) with `.env.example` and `config/settings.py`
 - **Testing:** Python standard-library `unittest` + `streamlit.testing.v1.AppTest`
 
 **Planned for Future Cycles:**
-- **Vector Store & RAG:** ChromaDB + document retrieval
+- **Semantic Retrieval & RAG Pipeline:** Grounded top-k search and question-answering over ChromaDB chunks (Cycle 10)
 - **Voice / Speech:** Gnani
 
 ## Repository Structure
@@ -72,25 +75,29 @@ NEXORA-AI/
 │   ├── __init__.py
 │   └── settings.py
 ├── data/                     # Local workspace data (contents excluded from Git)
-├── database/                 # SQLite workspace persistence & ChromaDB placeholder
+├── database/                 # SQLite workspace persistence & ChromaDB vector store
 │   ├── __init__.py
 │   ├── sqlite_manager.py
 │   └── vector_store.py
 ├── services/                 # Pure-Python business logic & future AI/RAG/speech placeholders
 │   ├── __init__.py
 │   ├── ai_service.py
+│   ├── chunking_service.py
 │   ├── document_service.py
+│   ├── embedding_service.py
+│   ├── indexing_service.py
 │   ├── knowledge_service.py
 │   ├── notes_service.py
 │   ├── pdf_service.py
 │   ├── speech_service.py
 │   └── workspace_service.py
-├── tests/                    # Automated unit, database, AI chat, PDF, and AppTest suite
+├── tests/                    # Automated unit, database, AI chat, PDF, vector, and AppTest suite
 │   ├── __init__.py
 │   ├── test_ai_chat.py
 │   ├── test_architecture.py
 │   ├── test_config.py
 │   ├── test_database.py
+│   ├── test_embeddings_chromadb.py
 │   ├── test_notes_documents.py
 │   └── test_pdf_processing.py
 └── utils/                    # Reusable standard-library helper functions
@@ -98,15 +105,15 @@ NEXORA-AI/
     └── helpers.py
 ```
 
-## Architecture Overview (Cycle 2–7)
+## Architecture Overview (Cycle 2–8)
 
 NEXORA AI follows a layered, circular-import-free architecture so UI code remains separate from business logic and future storage/AI integrations:
 
-- **`app.py`**: Thin Streamlit entry point that loads settings, initializes `WorkspaceService`, `AIService`, `NotesService`, `DocumentService`, and `PDFProcessingService`, renders the sidebar/header, handles startup/rendering errors safely, and dispatches to the active page view.
-- **`config/`**: Loads `.env` safely via `python-dotenv` into an immutable `Settings` dataclass (`get_settings()`), applying safe defaults and masking API keys in summaries/logs.
+- **`app.py`**: Thin Streamlit entry point that loads settings, initializes `WorkspaceService`, `AIService`, `NotesService`, `DocumentService`, `PDFProcessingService`, and `VectorIndexingService`, renders the sidebar/header, handles startup/rendering errors safely, and dispatches to the active page view.
+- **`config/`**: Loads `.env` safely via `python-dotenv` into an immutable `Settings` dataclass (`get_settings()`), applying safe defaults (including `EMBEDDING_MODEL`, `CHUNK_SIZE`, and `CHUNK_OVERLAP`) and masking API keys in summaries/logs.
 - **`components/`**: Pure Streamlit presentation modules (`navigation.py`, `layout.py`, and `components/pages/*`) managing branded sidebar navigation, session-state routing, and dedicated views for `Home`, `AI Chat`, `My Documents`, `Notes`, `Ask My Documents`, `Voice Assistant`, and `AI Tools`.
-- **`services/`**: UI-agnostic Python modules (`WorkspaceService`, `AIService`, `NotesService`, `DocumentService`, `PDFProcessingService`, plus placeholders `KnowledgeService` and `SpeechService` for future RAG and Gnani integrations). Service modules must not import `streamlit`. `PDFProcessingService` (`services/pdf_service.py`) reads only files managed by `DocumentService` without modifying originals, extracts text page by page via `pypdf`, normalizes whitespace while preserving paragraph breaks, skips unchanged files via SHA-256 hashing, enforces a 200-page / 10 MB limit, and stores status/errors (`processed`, `no_text` when OCR would be needed, `failed`).
-- **`database/`**: `SQLiteManager` (`database/sqlite_manager.py`) manages local SQLite connections (`sqlite3`), schema initialization, workspace persistence, parameterized Notes & Document metadata CRUD, and `document_pages` per-page extracted-text storage; `VectorStoreManager` (`database/vector_store.py`) remains a ChromaDB placeholder.
+- **`services/`**: UI-agnostic Python modules (`WorkspaceService`, `AIService`, `NotesService`, `DocumentService`, `PDFProcessingService`, `TextChunker`, `EmbeddingService`, `VectorIndexingService`, plus placeholders `KnowledgeService` and `SpeechService` for future RAG and Gnani integrations). Service modules must not import `streamlit`.
+- **`database/`**: `SQLiteManager` (`database/sqlite_manager.py`) manages local SQLite connections (`sqlite3`), schema initialization, workspace persistence, parameterized Notes & Document metadata CRUD, `document_pages` text storage, and indexing metadata; `VectorStoreManager` (`database/vector_store.py`) manages persistent local ChromaDB collections (`nexora_documents`) for storing, listing, counting, and deleting chunk embeddings (with semantic `query()` deferred to Cycle 10).
 - **`utils/`**: Standard-library helpers (`helpers.py`) shared across layers without introducing circular dependencies.
 - **`tests/`**: Automated tests verifying configuration loading, SQLite persistence, import isolation, placeholder interfaces, and Streamlit app rendering (`AppTest`).
 - **`assets/` & `data/`**: Dedicated folders for static assets and local runtime data (`data/*` and `*.db*` files are excluded from Git via `.gitignore`, keeping only `.gitkeep`).
@@ -243,6 +250,16 @@ In **My Documents**, upload a `.pdf` or `.txt` file (up to `10 MB`) and click **
 - Reprocessing an unchanged PDF skips redundant extraction automatically using its stored SHA-256 hash.
 - **View Extracted Text** displays stored per-page content directly on the document card.
 - **Limitations:** Maximum `200` pages per PDF; scanned or image-only PDFs are recorded as `no_text` with a clear notice that OCR is not supported in this cycle; corrupted, empty, or encrypted PDFs are recorded as `failed` without crashing the app.
+
+#### Text Embeddings & ChromaDB Storage (Cycle 8)
+
+Once a PDF reaches `processed` status in **My Documents**, click **Index Vectors** to split its extracted pages into overlapping chunks, compute local embeddings with Sentence Transformers (`all-MiniLM-L6-v2`, 384 dimensions), and store them persistently in ChromaDB (`chroma_db/`, collection `nexora_documents`):
+
+- **Separation of concerns:** `TextChunker` (`services/chunking_service.py`), `EmbeddingService` (`services/embedding_service.py`), `VectorStoreManager` (`database/vector_store.py`), and `VectorIndexingService` (`services/indexing_service.py`) are cleanly separated from Streamlit UI and PDF extraction.
+- **Stable IDs & metadata:** Each chunk uses deterministic ID `<document_uid>_p<page>_c<chunk>` with `document_id`, `document_uid`, `workspace_id`, `page_number`, `chunk_index`, `filename`, `source_hash`, `char_count`, and `embedding_model`.
+- **Change detection & cleanup:** Unchanged extracted content skips redundant re-embedding; modified content marks `vector_status = 'stale'` and replaces prior chunks cleanly on re-indexing; **Delete Vectors** or document removal deletes associated ChromaDB vectors.
+- **Local resource footprint:** `all-MiniLM-L6-v2` downloads ~`91 MB` of weights into the local Hugging Face cache on first run, encodes smoothly on Apple Silicon / CPU (~384-float normalized vectors), and excludes local `chroma_db/` artifacts from Git.
+- **Scope note:** Vector storage and inspection (**View Indexed Chunks**) are active in Cycle 8; semantic retrieval and grounded RAG Q&A arrive in Cycle 10.
 
 #### Gemini API Troubleshooting
 

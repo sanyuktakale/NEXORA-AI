@@ -53,6 +53,12 @@ _SCHEMA_STATEMENTS: tuple[str, ...] = (
         extracted_char_count INTEGER NOT NULL DEFAULT 0,
         processing_error TEXT NOT NULL DEFAULT '',
         processed_at TEXT NOT NULL DEFAULT '',
+        vector_status TEXT NOT NULL DEFAULT 'not_indexed',
+        vector_chunk_count INTEGER NOT NULL DEFAULT 0,
+        indexed_hash TEXT NOT NULL DEFAULT '',
+        embedding_model TEXT NOT NULL DEFAULT '',
+        indexing_error TEXT NOT NULL DEFAULT '',
+        indexed_at TEXT NOT NULL DEFAULT '',
         created_at TEXT NOT NULL,
         updated_at TEXT NOT NULL,
         FOREIGN KEY (workspace_id) REFERENCES workspaces(id) ON DELETE CASCADE
@@ -134,6 +140,12 @@ class DocumentRecord:
     extracted_char_count: int = 0
     processing_error: str = ""
     processed_at: str = ""
+    vector_status: str = "not_indexed"
+    vector_chunk_count: int = 0
+    indexed_hash: str = ""
+    embedding_model: str = ""
+    indexing_error: str = ""
+    indexed_at: str = ""
 
 
 @dataclass(frozen=True)
@@ -197,6 +209,12 @@ def _row_to_document(row: sqlite3.Row) -> DocumentRecord:
         extracted_char_count=int(row["extracted_char_count"]),
         processing_error=str(row["processing_error"]),
         processed_at=str(row["processed_at"]),
+        vector_status=str(row["vector_status"]),
+        vector_chunk_count=int(row["vector_chunk_count"]),
+        indexed_hash=str(row["indexed_hash"]),
+        embedding_model=str(row["embedding_model"]),
+        indexing_error=str(row["indexing_error"]),
+        indexed_at=str(row["indexed_at"]),
     )
 
 
@@ -291,6 +309,30 @@ class SQLiteManager:
             (
                 "processed_at",
                 "ALTER TABLE documents ADD COLUMN processed_at TEXT NOT NULL DEFAULT ''",
+            ),
+            (
+                "vector_status",
+                "ALTER TABLE documents ADD COLUMN vector_status TEXT NOT NULL DEFAULT 'not_indexed'",
+            ),
+            (
+                "vector_chunk_count",
+                "ALTER TABLE documents ADD COLUMN vector_chunk_count INTEGER NOT NULL DEFAULT 0",
+            ),
+            (
+                "indexed_hash",
+                "ALTER TABLE documents ADD COLUMN indexed_hash TEXT NOT NULL DEFAULT ''",
+            ),
+            (
+                "embedding_model",
+                "ALTER TABLE documents ADD COLUMN embedding_model TEXT NOT NULL DEFAULT ''",
+            ),
+            (
+                "indexing_error",
+                "ALTER TABLE documents ADD COLUMN indexing_error TEXT NOT NULL DEFAULT ''",
+            ),
+            (
+                "indexed_at",
+                "ALTER TABLE documents ADD COLUMN indexed_at TEXT NOT NULL DEFAULT ''",
             ),
         )
         for col_name, ddl in migrations:
@@ -574,21 +616,29 @@ class SQLiteManager:
                 ),
             )
             doc_id = cursor.lastrowid
-            row = conn.execute(
-                """
-                SELECT id, document_uid, workspace_id, filename, file_type,
-                       file_path, file_size_bytes, status, created_at, updated_at,
-                       processed_hash, page_count, extracted_char_count,
-                       processing_error, processed_at
-                FROM documents
-                WHERE id = ? AND workspace_id = ?
-                """,
-                (doc_id, workspace_id),
-            ).fetchone()
+            row = self._select_document_row_by_id(conn, workspace_id, int(doc_id or 0))
 
         if row is None:
             raise DatabaseError("Failed to load newly created document metadata.")
         return _row_to_document(row)
+
+    @staticmethod
+    def _select_document_row_by_id(
+        conn: sqlite3.Connection, workspace_id: int, document_id: int
+    ) -> sqlite3.Row | None:
+        return conn.execute(
+            """
+            SELECT id, document_uid, workspace_id, filename, file_type,
+                   file_path, file_size_bytes, status, created_at, updated_at,
+                   processed_hash, page_count, extracted_char_count,
+                   processing_error, processed_at,
+                   vector_status, vector_chunk_count, indexed_hash,
+                   embedding_model, indexing_error, indexed_at
+            FROM documents
+            WHERE id = ? AND workspace_id = ?
+            """,
+            (document_id, workspace_id),
+        ).fetchone()
 
     def list_documents(self, workspace_id: int) -> list[DocumentRecord]:
         """Return all uploaded documents in a workspace ordered newest first."""
@@ -598,7 +648,9 @@ class SQLiteManager:
                 SELECT id, document_uid, workspace_id, filename, file_type,
                        file_path, file_size_bytes, status, created_at, updated_at,
                        processed_hash, page_count, extracted_char_count,
-                       processing_error, processed_at
+                       processing_error, processed_at,
+                       vector_status, vector_chunk_count, indexed_hash,
+                       embedding_model, indexing_error, indexed_at
                 FROM documents
                 WHERE workspace_id = ?
                 ORDER BY created_at DESC, id DESC
@@ -612,17 +664,7 @@ class SQLiteManager:
     ) -> DocumentRecord | None:
         """Fetch document metadata by primary key ID scoped to `workspace_id`."""
         with self.get_connection() as conn:
-            row = conn.execute(
-                """
-                SELECT id, document_uid, workspace_id, filename, file_type,
-                       file_path, file_size_bytes, status, created_at, updated_at,
-                       processed_hash, page_count, extracted_char_count,
-                       processing_error, processed_at
-                FROM documents
-                WHERE id = ? AND workspace_id = ?
-                """,
-                (document_id, workspace_id),
-            ).fetchone()
+            row = self._select_document_row_by_id(conn, workspace_id, document_id)
         return _row_to_document(row) if row is not None else None
 
     def get_document_by_uid(
@@ -635,7 +677,9 @@ class SQLiteManager:
                 SELECT id, document_uid, workspace_id, filename, file_type,
                        file_path, file_size_bytes, status, created_at, updated_at,
                        processed_hash, page_count, extracted_char_count,
-                       processing_error, processed_at
+                       processing_error, processed_at,
+                       vector_status, vector_chunk_count, indexed_hash,
+                       embedding_model, indexing_error, indexed_at
                 FROM documents
                 WHERE document_uid = ? AND workspace_id = ?
                 """,
@@ -695,6 +739,10 @@ class SQLiteManager:
                     extracted_char_count = ?,
                     processing_error = ?,
                     processed_at = ?,
+                    vector_status = CASE
+                        WHEN indexed_hash != '' AND indexed_hash != ? THEN 'stale'
+                        ELSE vector_status
+                    END,
                     updated_at = ?
                 WHERE id = ? AND workspace_id = ?
                 """,
@@ -705,6 +753,7 @@ class SQLiteManager:
                     total_chars,
                     "",
                     now,
+                    processed_hash,
                     now,
                     document_id,
                     workspace_id,
@@ -713,17 +762,7 @@ class SQLiteManager:
             if cursor.rowcount == 0:
                 raise DatabaseError(f"Document #{document_id} was not found.")
 
-            row = conn.execute(
-                """
-                SELECT id, document_uid, workspace_id, filename, file_type,
-                       file_path, file_size_bytes, status, created_at, updated_at,
-                       processed_hash, page_count, extracted_char_count,
-                       processing_error, processed_at
-                FROM documents
-                WHERE id = ? AND workspace_id = ?
-                """,
-                (document_id, workspace_id),
-            ).fetchone()
+            row = self._select_document_row_by_id(conn, workspace_id, document_id)
 
         if row is None:
             raise DatabaseError("Failed to reload processed document metadata.")
@@ -774,18 +813,70 @@ class SQLiteManager:
             if cursor.rowcount == 0:
                 return None
 
-            row = conn.execute(
+            row = self._select_document_row_by_id(conn, workspace_id, document_id)
+        return _row_to_document(row) if row is not None else None
+
+    def save_document_indexing_status(
+        self,
+        workspace_id: int,
+        document_id: int,
+        *,
+        vector_status: str,
+        vector_chunk_count: int,
+        indexed_hash: str,
+        embedding_model: str,
+        indexing_error: str = "",
+        indexed_at: str | None = None,
+    ) -> DocumentRecord | None:
+        """Persist Cycle 8 vector indexing status and chunk count in SQLite."""
+        now = _utc_now_iso()
+        effective_indexed_at = (
+            indexed_at
+            if indexed_at is not None
+            else (now if vector_status in {"indexed", "failed"} else "")
+        )
+        with self.get_connection() as conn:
+            cursor = conn.execute(
                 """
-                SELECT id, document_uid, workspace_id, filename, file_type,
-                       file_path, file_size_bytes, status, created_at, updated_at,
-                       processed_hash, page_count, extracted_char_count,
-                       processing_error, processed_at
-                FROM documents
+                UPDATE documents
+                SET vector_status = ?,
+                    vector_chunk_count = ?,
+                    indexed_hash = ?,
+                    embedding_model = ?,
+                    indexing_error = ?,
+                    indexed_at = ?,
+                    updated_at = ?
                 WHERE id = ? AND workspace_id = ?
                 """,
-                (document_id, workspace_id),
-            ).fetchone()
+                (
+                    vector_status,
+                    max(0, int(vector_chunk_count)),
+                    indexed_hash,
+                    embedding_model,
+                    indexing_error,
+                    effective_indexed_at,
+                    now,
+                    document_id,
+                    workspace_id,
+                ),
+            )
+            if cursor.rowcount == 0:
+                return None
+            row = self._select_document_row_by_id(conn, workspace_id, document_id)
         return _row_to_document(row) if row is not None else None
+
+    def get_total_indexed_chunks(self, workspace_id: int) -> int:
+        """Return total indexed vector chunk count recorded for a workspace."""
+        with self.get_connection() as conn:
+            row = conn.execute(
+                """
+                SELECT COALESCE(SUM(vector_chunk_count), 0) AS total
+                FROM documents
+                WHERE workspace_id = ? AND vector_status = ?
+                """,
+                (workspace_id, "indexed"),
+            ).fetchone()
+        return int(row["total"]) if row is not None else 0
 
     def list_document_pages(
         self, workspace_id: int, document_id: int

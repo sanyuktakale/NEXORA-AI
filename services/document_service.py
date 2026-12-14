@@ -7,6 +7,7 @@ import re
 import uuid
 
 from database.sqlite_manager import DocumentRecord, SQLiteManager
+from database.vector_store import VectorStoreError, VectorStoreManager
 from utils.helpers import ensure_directory, get_logger
 
 LOGGER = get_logger("nexora.services.documents")
@@ -44,10 +45,12 @@ class DocumentService:
         sqlite_manager: SQLiteManager,
         storage_root: Path,
         max_file_size_bytes: int = MAX_DOCUMENT_SIZE_BYTES,
+        vector_store: VectorStoreManager | None = None,
     ) -> None:
         self.sqlite_manager = sqlite_manager
         self.storage_root = storage_root
         self.max_file_size_bytes = max_file_size_bytes
+        self.vector_store = vector_store
 
     def validate_filename(self, raw_filename: str) -> tuple[str, str]:
         """Validate and sanitize an uploaded filename without allowing traversal.
@@ -188,6 +191,17 @@ class DocumentService:
             return False
 
         target_path = self.resolve_document_path(document)
+        if self.vector_store is not None:
+            try:
+                self.vector_store.delete_document_vectors(
+                    workspace_id, document.document_uid
+                )
+            except VectorStoreError as exc:
+                LOGGER.warning(
+                    "Failed to delete ChromaDB vectors for document '%s': %s",
+                    document.document_uid,
+                    exc,
+                )
         deleted = self.sqlite_manager.delete_document(workspace_id, document_id)
         if deleted:
             try:
