@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import datetime, timezone
 import os
 from pathlib import Path
 import subprocess
@@ -324,14 +324,15 @@ class TestDateContextAndQueries(unittest.TestCase):
 
         for tech_q in (
             "Explain Python in simple words.",
-            "Explain Python datetime and timezone handling.",
+            "Explain how datetime works in Python.",
+            "Create a seven-day study plan.",
             "How many days until 1 January?",
         ):
             fake_client.models._replies.append("Tech or relative reply.")
             resp = service.send_message(tech_q)
             self.assertTrue(resp.text)
 
-        self.assertEqual(len(fake_client.models.calls), 3)
+        self.assertEqual(len(fake_client.models.calls), 4)
 
     def test_08_missing_api_key_handling_remains_unchanged(self) -> None:
         settings = _make_settings(gemini_api_key="")
@@ -348,6 +349,47 @@ class TestDateContextAndQueries(unittest.TestCase):
         resp = service.send_message("TODAY'S DATE")
         self.assertIn("Today's date is", resp.text)
         self.assertEqual(len(fake_client.models.calls), 0)
+
+    def test_10_leap_year_utc_to_ist_boundary_and_invalid_inputs(self) -> None:
+        # Leap year 2024: Feb 28 -> Feb 29, Mar 1 -> Feb 29.
+        feb_28_leap = datetime(2024, 2, 28, 12, 0, tzinfo=ZoneInfo("Asia/Kolkata"))
+        mar_01_leap = datetime(2024, 3, 1, 12, 0, tzinfo=ZoneInfo("Asia/Kolkata"))
+        self.assertIn(
+            "29 February 2024 (Thursday)",
+            try_answer_date_query("What is tomorrow's date?", now=feb_28_leap) or "",
+        )
+        self.assertIn(
+            "29 February 2024 (Thursday)",
+            try_answer_date_query("What was yesterday's date?", now=mar_01_leap) or "",
+        )
+
+        # Non-leap year 2026: Feb 28 -> Mar 1, Mar 1 -> Feb 28.
+        feb_28_non_leap = datetime(2026, 2, 28, 12, 0, tzinfo=ZoneInfo("Asia/Kolkata"))
+        mar_01_non_leap = datetime(2026, 3, 1, 12, 0, tzinfo=ZoneInfo("Asia/Kolkata"))
+        self.assertIn(
+            "01 March 2026 (Sunday)",
+            try_answer_date_query("What is tomorrow's date?", now=feb_28_non_leap) or "",
+        )
+        self.assertIn(
+            "28 February 2026 (Saturday)",
+            try_answer_date_query("What was yesterday's date?", now=mar_01_non_leap) or "",
+        )
+
+        # Dec 31 20:00 UTC is already Jan 1 01:30 AM IST in Asia/Kolkata.
+        utc_ny_eve = datetime(2026, 12, 31, 20, 0, tzinfo=timezone.utc)
+        ist_context = get_current_date_context(now=utc_ny_eve)
+        self.assertIn("Current date: 01 January 2027", ist_context)
+        self.assertIn("Current day: Friday", ist_context)
+        self.assertIn("Current time: 01:30 AM", ist_context)
+        self.assertIn(
+            "01 January 2027",
+            try_answer_date_query("What time is it in India?", now=utc_ny_eve) or "",
+        )
+
+        # Empty or invalid input returns None safely without crashing.
+        self.assertIsNone(try_answer_date_query(""))
+        self.assertIsNone(try_answer_date_query("   "))
+        self.assertIsNone(try_answer_date_query(None))  # type: ignore[arg-type]
 
     def test_network_exceptions_convert_to_ai_provider_error_without_secret_leak(
         self,

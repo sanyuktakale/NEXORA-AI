@@ -9,6 +9,8 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from dataclasses import dataclass
+from datetime import datetime, timedelta
+import re
 from typing import Any
 
 from google import genai
@@ -16,7 +18,13 @@ from google.genai import errors as genai_errors
 from google.genai import types as genai_types
 
 from config.settings import DEFAULT_GEMINI_MODEL, Settings
-from utils.helpers import get_logger
+from utils.helpers import (
+    APP_TIMEZONE_NAME,
+    get_current_date_context,
+    get_current_datetime,
+    get_logger,
+    resolve_app_datetime,
+)
 
 LOGGER = get_logger("nexora.services.ai")
 
@@ -32,6 +40,178 @@ DEFAULT_SYSTEM_INSTRUCTION = (
     "uploaded documents or personal notes, and RAG/vector search is not active "
     "yet—never pretend to read uploaded files or claim document retrieval exists."
 )
+
+DATE_TIME_INSTRUCTION_TEMPLATE = (
+    "You have access to the current date and time supplied by the application.\n\n"
+    "{date_context}\n\n"
+    "Use this information whenever the user asks:\n"
+    "- Today's date.\n"
+    "- Current date.\n"
+    "- Current time.\n"
+    "- What day is today.\n"
+    "- Tomorrow's date.\n"
+    "- Yesterday's date.\n"
+    "- Upcoming dates relative to today.\n\n"
+    "Never claim that you do not have access to the current date or time when "
+    "this context is supplied.\n"
+    "Calculate relative dates accurately.\n"
+    f"Use {APP_TIMEZONE_NAME} as the application timezone.\n"
+    "Do not invent a date or time."
+)
+
+_TODAY_DATE_QUERIES: frozenset[str] = frozenset(
+    {
+        "todays date",
+        "today's date",
+        "today date",
+        "current date",
+        "date today",
+        "what is todays date",
+        "what is today's date",
+        "whats todays date",
+        "whats today's date",
+        "what's todays date",
+        "what's today's date",
+        "what is the current date",
+        "what is the date today",
+        "tell me todays date",
+        "tell me today's date",
+    }
+)
+_TODAY_DAY_QUERIES: frozenset[str] = frozenset(
+    {
+        "what day is today",
+        "what day is it",
+        "what day is it today",
+        "today day",
+        "todays day",
+        "today's day",
+        "current day",
+        "which day is today",
+    }
+)
+_CURRENT_TIME_QUERIES: frozenset[str] = frozenset(
+    {
+        "current time",
+        "what is the current time",
+        "what's the current time",
+        "what time is it",
+        "what time is it in india",
+        "what is the time",
+        "what's the time",
+        "what is the current time in india",
+        "what is current time in india",
+        "current time in india",
+        "time in india",
+        "time now",
+    }
+)
+_TOMORROW_DATE_QUERIES: frozenset[str] = frozenset(
+    {
+        "tomorrows date",
+        "tomorrow's date",
+        "tomorrow date",
+        "date tomorrow",
+        "what is tomorrows date",
+        "what is tomorrow's date",
+        "what's tomorrows date",
+        "what's tomorrow's date",
+        "what will be tomorrows date",
+        "what will be tomorrow's date",
+    }
+)
+_YESTERDAY_DATE_QUERIES: frozenset[str] = frozenset(
+    {
+        "yesterdays date",
+        "yesterday's date",
+        "yesterday date",
+        "date yesterday",
+        "what was yesterdays date",
+        "what was yesterday's date",
+        "what is yesterdays date",
+        "what is yesterday's date",
+    }
+)
+_CURRENT_YEAR_QUERIES: frozenset[str] = frozenset(
+    {
+        "what is the current year",
+        "what year is it",
+        "current year",
+    }
+)
+
+
+def _normalize_date_query(message: str) -> str:
+    """Normalize punctuation and spacing for exact simple date-query matching."""
+    cleaned = message.strip().replace("\u2019", "'").lower()
+    cleaned = re.sub(r"[?!.,:;]+$", "", cleaned).strip()
+    return re.sub(r"\s+", " ", cleaned)
+
+
+def try_answer_date_query(
+    message: str,
+    now: datetime | None = None,
+) -> str | None:
+    """Return a deterministic India Standard Time answer for simple date/time queries.
+
+    Returns `None` for complex date questions or ordinary chat so those continue
+    to Gemini with the dynamically injected date/time system context.
+    """
+    if not isinstance(message, str):
+        return None
+    normalized = _normalize_date_query(message)
+    if not normalized:
+        return None
+
+    if normalized in _TODAY_DATE_QUERIES:
+        current = resolve_app_datetime(now=now, timezone_name=APP_TIMEZONE_NAME)
+        return (
+            f"Today's date is {current.strftime('%d %B %Y')} "
+            f"({current.strftime('%A')}), according to India Standard Time."
+        )
+    if normalized in _TODAY_DAY_QUERIES:
+        current = resolve_app_datetime(now=now, timezone_name=APP_TIMEZONE_NAME)
+        return (
+            f"Today is {current.strftime('%A')}, {current.strftime('%d %B %Y')} "
+            "according to India Standard Time."
+        )
+    if normalized in _CURRENT_TIME_QUERIES:
+        current = resolve_app_datetime(now=now, timezone_name=APP_TIMEZONE_NAME)
+        return (
+            f"The current time in India is {current.strftime('%I:%M %p')} "
+            f"on {current.strftime('%d %B %Y')} (India Standard Time)."
+        )
+    if normalized in _TOMORROW_DATE_QUERIES:
+        current = resolve_app_datetime(now=now, timezone_name=APP_TIMEZONE_NAME)
+        tomorrow = current + timedelta(days=1)
+        return (
+            f"Tomorrow's date is {tomorrow.strftime('%d %B %Y')} "
+            f"({tomorrow.strftime('%A')}), according to India Standard Time."
+        )
+    if normalized in _YESTERDAY_DATE_QUERIES:
+        current = resolve_app_datetime(now=now, timezone_name=APP_TIMEZONE_NAME)
+        yesterday = current - timedelta(days=1)
+        return (
+            f"Yesterday's date was {yesterday.strftime('%d %B %Y')} "
+            f"({yesterday.strftime('%A')}), according to India Standard Time."
+        )
+    if normalized in _CURRENT_YEAR_QUERIES:
+        current = resolve_app_datetime(now=now, timezone_name=APP_TIMEZONE_NAME)
+        return (
+            f"The current year is {current.strftime('%Y')}, "
+            "according to India Standard Time."
+        )
+    return None
+
+
+def build_system_instruction(
+    base_instruction: str = DEFAULT_SYSTEM_INSTRUCTION,
+    now: datetime | None = None,
+) -> str:
+    """Combine base system instructions with fresh real-time date/time context."""
+    date_context = get_current_date_context(now=now, timezone_name=APP_TIMEZONE_NAME)
+    date_block = DATE_TIME_INSTRUCTION_TEMPLATE.format(date_context=date_context)
+    return f"{base_instruction.strip()}\n\n{date_block}"
 
 
 class AIServiceError(Exception):
@@ -64,6 +244,28 @@ class ChatResponse:
 
     text: str
     model: str
+
+
+_EXCLUDED_MODEL_TAGS: tuple[str, ...] = (
+    "tts",
+    "image",
+    "nano-banana",
+    "transcribe",
+    "lyria",
+    "robotics",
+    "computer-use",
+    "deep-research",
+    "customtools",
+    "embedding",
+)
+
+
+def _is_text_chat_model(model_name: str) -> bool:
+    """Return True if `model_name` looks like a standard Gemini text-chat model."""
+    lower = model_name.lower()
+    if "gemini" not in lower:
+        return False
+    return not any(tag in lower for tag in _EXCLUDED_MODEL_TAGS)
 
 
 def _normalize_message(item: ChatMessage | dict[str, str]) -> ChatMessage:
@@ -110,8 +312,12 @@ class AIService:
 
     @property
     def system_instruction(self) -> str:
-        """Return the active system instruction sent to Gemini."""
+        """Return the base system instruction template."""
         return self._system_instruction
+
+    def build_request_system_instruction(self, now: datetime | None = None) -> str:
+        """Build fresh system instructions containing the current Asia/Kolkata time."""
+        return build_system_instruction(self._system_instruction, now=now)
 
     def _get_client(self) -> Any:
         """Lazily create and reuse a `google.genai.Client` when configured."""
@@ -226,9 +432,14 @@ class AIService:
 
         client = self._get_client()
         clean_message = message.strip()
+
+        deterministic_reply = try_answer_date_query(clean_message)
+        if deterministic_reply is not None:
+            return ChatResponse(text=deterministic_reply, model=self._model_name)
+
         contents = self._build_contents(clean_message, history=history)
         config = genai_types.GenerateContentConfig(
-            system_instruction=self._system_instruction,
+            system_instruction=self.build_request_system_instruction(),
             max_output_tokens=self._max_output_tokens,
             temperature=self._temperature,
         )
@@ -244,7 +455,7 @@ class AIService:
                 fallback_models = [
                     m
                     for m in self.list_available_models()
-                    if "gemini" in m.lower() and m != active_model
+                    if _is_text_chat_model(m) and m != active_model
                 ]
                 if fallback_models:
                     active_model = fallback_models[0]

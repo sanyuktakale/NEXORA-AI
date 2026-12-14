@@ -7,8 +7,12 @@ dependencies.
 
 from __future__ import annotations
 
+from datetime import datetime
 import logging
 from pathlib import Path
+from zoneinfo import ZoneInfo
+
+APP_TIMEZONE_NAME = "Asia/Kolkata"
 
 
 def ensure_directory(path: Path) -> Path:
@@ -47,6 +51,38 @@ def mask_secret(value: str | None) -> str:
     if value and value.strip():
         return "Configured"
     return "Not configured"
+
+
+def get_current_datetime(timezone_name: str = APP_TIMEZONE_NAME) -> datetime:
+    """Return the current timezone-aware datetime dynamically."""
+    return datetime.now(ZoneInfo(timezone_name))
+
+
+def resolve_app_datetime(
+    now: datetime | None = None,
+    timezone_name: str = APP_TIMEZONE_NAME,
+) -> datetime:
+    """Normalize an optional datetime to `timezone_name` (or fetch current time)."""
+    tz = ZoneInfo(timezone_name)
+    if now is None:
+        return get_current_datetime(timezone_name)
+    if now.tzinfo is None:
+        return now.replace(tzinfo=tz)
+    return now.astimezone(tz)
+
+
+def get_current_date_context(
+    now: datetime | None = None,
+    timezone_name: str = APP_TIMEZONE_NAME,
+) -> str:
+    """Format current date, weekday, time, and timezone for AI context."""
+    current_datetime = resolve_app_datetime(now=now, timezone_name=timezone_name)
+    return (
+        f"Current date: {current_datetime.strftime('%d %B %Y')}\n"
+        f"Current day: {current_datetime.strftime('%A')}\n"
+        f"Current time: {current_datetime.strftime('%I:%M %p')}\n"
+        f"Timezone: {timezone_name} (India Standard Time)"
+    )
 
 
 def get_logger(name: str = "nexora", level: int = logging.INFO) -> logging.Logger:

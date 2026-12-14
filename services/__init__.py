@@ -14,6 +14,8 @@ from services.ai_service import (
     AIValidationError,
     ChatMessage,
     ChatResponse,
+    build_system_instruction,
+    try_answer_date_query,
 )
 from services.document_service import (
     ALLOWED_DOCUMENT_EXTENSIONS,
@@ -47,5 +49,7 @@ __all__ = [
     "SpeechService",
     "WorkspaceService",
     "WorkspaceStatus",
+    "build_system_instruction",
     "format_file_size",
+    "try_answer_date_query",
 ]
