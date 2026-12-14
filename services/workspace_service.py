@@ -48,6 +48,7 @@ class WorkspaceService:
     def ensure_local_directories(self) -> None:
         """Ensure local working directories exist before storage setup."""
         ensure_directory(self.settings.data_dir)
+        ensure_directory(self.settings.data_dir / "documents")
         ensure_directory(self.settings.assets_dir)
 
     def initialize_workspace(self) -> WorkspaceRecord:

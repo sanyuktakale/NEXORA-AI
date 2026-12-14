@@ -1,4 +1,4 @@
-"""Main Streamlit entry point for NEXORA AI (Cycle 3 dashboard and navigation)."""
+"""Main Streamlit entry point for NEXORA AI."""
 
 from __future__ import annotations
 
@@ -6,9 +6,16 @@ import streamlit as st
 
 from components.layout import render_header
 from components.navigation import record_page_visit, render_sidebar
-from components.pages import PAGE_RENDERERS, render_home_page
+from components.pages import (
+    PAGE_RENDERERS,
+    render_documents_page,
+    render_home_page,
+    render_notes_page,
+)
 from config.settings import get_settings
 from database.sqlite_manager import DatabaseError
+from services.document_service import DocumentService
+from services.notes_service import NotesService
 from services.workspace_service import WorkspaceService
 from utils.helpers import get_logger
 
@@ -40,6 +47,11 @@ def main() -> None:
         workspace_service = WorkspaceService(settings)
         workspace_service.initialize_workspace()
         status = workspace_service.get_status()
+        notes_service = NotesService(workspace_service.sqlite_manager)
+        document_service = DocumentService(
+            workspace_service.sqlite_manager,
+            settings.data_dir / "documents",
+        )
     except OSError as exc:
         LOGGER.exception("Workspace directory initialization error: %s", exc)
         st.error(
@@ -64,13 +76,17 @@ def main() -> None:
     render_header(settings.app_name)
     st.divider()
 
-    renderer = PAGE_RENDERERS.get(selected_page)
-    if renderer is None:
-        st.warning(f"Unknown section '{selected_page}'. Showing Home instead.")
-        renderer = render_home_page
-
     try:
-        renderer(status)
+        if selected_page == "Notes":
+            render_notes_page(status, notes_service=notes_service)
+        elif selected_page == "My Documents":
+            render_documents_page(status, document_service=document_service)
+        else:
+            renderer = PAGE_RENDERERS.get(selected_page)
+            if renderer is None:
+                st.warning(f"Unknown section '{selected_page}'. Showing Home instead.")
+                renderer = render_home_page
+            renderer(status)
     except Exception as exc:  # pragma: no cover - defensive page guard
         LOGGER.exception("Error rendering page '%s': %s", selected_page, exc)
         st.error(

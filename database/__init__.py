@@ -4,6 +4,8 @@ from database.sqlite_manager import (
     DEFAULT_WORKSPACE_KEY,
     DEFAULT_WORKSPACE_NAME,
     DatabaseError,
+    DocumentRecord,
+    NoteRecord,
     SQLiteManager,
     WorkspaceRecord,
 )
@@ -13,6 +15,8 @@ __all__ = [
     "DEFAULT_WORKSPACE_KEY",
     "DEFAULT_WORKSPACE_NAME",
     "DatabaseError",
+    "DocumentRecord",
+    "NoteRecord",
     "SQLiteManager",
     "VectorStoreManager",
     "WorkspaceRecord",

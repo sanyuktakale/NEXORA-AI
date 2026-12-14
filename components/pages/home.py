@@ -24,9 +24,10 @@ def render_home_page(status: WorkspaceStatus) -> None:
     with st.container(border=True):
         st.markdown("### Welcome to NEXORA AI")
         st.write(
-            "Organize your documents, capture personal notes, and prepare your "
-            "knowledge workspace. Local SQLite workspace persistence is active; "
-            "AI, note editing, and RAG features will be connected in upcoming cycles."
+            "Organize your documents, capture personal notes, and manage your "
+            "local knowledge workspace. SQLite persistence, Notes CRUD, and "
+            "PDF/TXT document uploads are active; AI, RAG, and ChromaDB "
+            "features will be connected in upcoming cycles."
         )
         workspace_id_label = (
             str(status.workspace_id) if status.workspace_id is not None else "Pending"
@@ -63,15 +64,15 @@ def render_home_page(status: WorkspaceStatus) -> None:
         render_summary_card(
             label="Documents",
             value=str(status.document_count),
-            delta="SQLite schema ready",
-            caption="Document upload and vector indexing will be enabled in upcoming cycles.",
+            delta="Local storage active",
+            caption="PDF & TXT upload active; vector indexing arrives in later cycles.",
         )
     with summary_cols[1]:
         render_summary_card(
             label="Notes",
             value=str(status.note_count),
-            delta="SQLite schema ready",
-            caption="Note creation and editing will be enabled in an upcoming cycle.",
+            delta="SQLite CRUD active",
+            caption="Create, edit, and organize personal notes in the Notes page.",
         )
     with summary_cols[2]:
         render_summary_card(
