@@ -11,14 +11,21 @@ from components.layout import (
 )
 from config.settings import get_settings
 from database.sqlite_manager import DatabaseError, SQLiteManager
+from database.vector_store import VectorStoreError, VectorStoreManager
+from services.chunking_service import TextChunker
 from services.document_service import (
     MAX_DOCUMENT_SIZE_BYTES,
     DocumentService,
     DocumentValidationError,
     format_file_size,
 )
+from services.embedding_service import EmbeddingService
+from services.indexing_service import IndexingError, VectorIndexingService
 from services.pdf_service import PDFProcessingError, PDFProcessingService
 from services.workspace_service import WorkspaceStatus
+from utils.helpers import get_logger
+
+LOGGER = get_logger("nexora.components.pages.documents")
 
 _CONFIRM_DELETE_DOC_KEY = "nexora_confirm_delete_doc_id"
 _DOCUMENTS_FLASH_KEY = "nexora_documents_flash"
@@ -40,11 +47,39 @@ def _get_pdf_service(
 ) -> PDFProcessingService:
     if provided is not None:
         return provided
-    sqlite_manager = getattr(document_service, "_sqlite_manager", None)
+    sqlite_manager = getattr(document_service, "sqlite_manager", None) or getattr(
+        document_service, "_sqlite_manager", None
+    )
     if sqlite_manager is None:
         settings = get_settings()
         sqlite_manager = SQLiteManager(settings.sqlite_db_path)
     return PDFProcessingService(sqlite_manager, document_service)
+
+
+def _get_indexing_service(
+    provided: VectorIndexingService | None,
+    document_service: DocumentService,
+) -> VectorIndexingService:
+    if provided is not None:
+        return provided
+    settings = get_settings()
+    sqlite_manager = getattr(document_service, "sqlite_manager", None) or SQLiteManager(
+        settings.sqlite_db_path
+    )
+    vector_store = getattr(document_service, "vector_store", None) or VectorStoreManager(
+        settings.chroma_db_path
+    )
+    chunker = TextChunker(
+        chunk_size=settings.chunk_size,
+        chunk_overlap=settings.chunk_overlap,
+    )
+    embedding_service = EmbeddingService(model_name=settings.embedding_model)
+    return VectorIndexingService(
+        sqlite_manager,
+        vector_store,
+        chunker,
+        embedding_service,
+    )
 
 
 def _render_flash_banner(flash_payload: object) -> None:
@@ -66,13 +101,14 @@ def render_documents_page(
     status: WorkspaceStatus,
     document_service: DocumentService | None = None,
     pdf_service: PDFProcessingService | None = None,
+    indexing_service: VectorIndexingService | None = None,
 ) -> None:
-    """Render the My Documents upload, PDF text extraction, listing, and deletion workspace."""
+    """Render the My Documents upload, PDF text extraction, vector indexing, and deletion workspace."""
     render_page_intro(
         title="My Documents",
         description=(
             "Upload and organize PDF and TXT documents in local workspace storage, "
-            "and extract searchable page text from uploaded PDFs."
+            "extract page text from PDFs, and build local ChromaDB vector embeddings."
         ),
     )
 
@@ -87,10 +123,14 @@ def render_documents_page(
     workspace_id = status.workspace_id
     service = _get_document_service(document_service)
     active_pdf_service = _get_pdf_service(pdf_service, service)
+    active_indexing_service = _get_indexing_service(indexing_service, service)
 
     try:
         documents = service.list_documents(workspace_id)
         total_extracted_pages = active_pdf_service.get_total_extracted_pages(
+            workspace_id
+        )
+        total_indexed_chunks = active_indexing_service.get_total_indexed_chunks(
             workspace_id
         )
     except DatabaseError as exc:
@@ -99,7 +139,8 @@ def render_documents_page(
 
     total_bytes = sum(doc.file_size_bytes for doc in documents)
     processed_pdf_count = sum(1 for doc in documents if doc.status == "processed")
-    cols = st.columns(3)
+    indexed_doc_count = sum(1 for doc in documents if doc.vector_status == "indexed")
+    cols = st.columns(4)
     with cols[0]:
         render_summary_card(
             label="Uploaded Files",
@@ -112,9 +153,19 @@ def render_documents_page(
             label="Processed PDFs",
             value=str(processed_pdf_count),
             delta=f"{total_extracted_pages} page(s) extracted",
-            caption="Page-by-page PDF text stored in SQLite; RAG arrives later.",
+            caption="Page-by-page PDF text stored in SQLite.",
         )
     with cols[2]:
+        render_summary_card(
+            label="Vector Index (ChromaDB)",
+            value=f"{indexed_doc_count} docs",
+            delta=f"{total_indexed_chunks} chunk(s) stored",
+            caption=(
+                f"Model: `{active_indexing_service.embedding_service.model_name}` "
+                "(semantic Q&A arrives in Cycle 10)."
+            ),
+        )
+    with cols[3]:
         render_summary_card(
             label="Storage Status",
             value="Connected",
@@ -176,7 +227,8 @@ def render_documents_page(
                     st.markdown(f"**{doc.filename}** (`{doc.file_type.upper()}`)")
                     st.caption(
                         f"ID: `{doc.document_uid}` | Size: {format_file_size(doc.file_size_bytes)} | "
-                        f"Uploaded: `{doc.created_at}` | Status: `{doc.status}`"
+                        f"Uploaded: `{doc.created_at}` | PDF Status: `{doc.status}` | "
+                        f"Vector Index: `{doc.vector_status}`"
                     )
                     if doc.status == "processed":
                         st.caption(
@@ -185,6 +237,18 @@ def render_documents_page(
                         )
                     elif doc.processed_at:
                         st.caption(f"Last processed attempt: `{doc.processed_at}`")
+                    if doc.vector_status == "indexed":
+                        st.caption(
+                            f"Indexed chunks: {doc.vector_chunk_count} | Model: `{doc.embedding_model}` | "
+                            f"Indexed: `{doc.indexed_at}`"
+                        )
+                    elif doc.vector_status == "stale":
+                        st.warning(
+                            "Extracted text changed since this document was indexed. "
+                            "Click 'Re-index Vectors' to refresh ChromaDB."
+                        )
+                    elif doc.vector_status == "failed" and doc.indexing_error:
+                        st.error(f"Vector indexing failed: {doc.indexing_error}")
                     st.caption(f"Storage ref: `{doc.file_path}`")
                     if doc.status == "no_text" and doc.processing_error:
                         st.warning(doc.processing_error)
@@ -222,6 +286,66 @@ def render_documents_page(
                                     f"'{doc.filename}': {exc}",
                                 )
                             st.rerun()
+                    if (
+                        doc.status == "processed"
+                        and st.session_state.get(_CONFIRM_DELETE_DOC_KEY) != doc.id
+                    ):
+                        index_label = (
+                            "Re-index Vectors"
+                            if doc.vector_status in {"indexed", "stale", "failed"}
+                            else "Index Vectors"
+                        )
+                        if st.button(
+                            index_label,
+                            key=f"index_vectors_{doc.id}",
+                            use_container_width=True,
+                        ):
+                            try:
+                                idx_result = active_indexing_service.index_document(
+                                    workspace_id,
+                                    doc.id,
+                                    force=(doc.vector_status == "indexed"),
+                                )
+                                idx_level = "success"
+                                if idx_result.status == "failed":
+                                    idx_level = "error"
+                                elif idx_result.skipped:
+                                    idx_level = "info"
+                                st.session_state[_DOCUMENTS_FLASH_KEY] = (
+                                    idx_level,
+                                    f"'{doc.filename}': {idx_result.message}",
+                                )
+                            except (IndexingError, DatabaseError) as exc:
+                                st.session_state[_DOCUMENTS_FLASH_KEY] = (
+                                    "error",
+                                    f"'{doc.filename}': {exc}",
+                                )
+                            st.rerun()
+                    if (
+                        (doc.vector_chunk_count > 0 or doc.vector_status == "indexed")
+                        and st.session_state.get(_CONFIRM_DELETE_DOC_KEY) != doc.id
+                    ):
+                        if st.button(
+                            "Delete Vectors",
+                            key=f"delete_vectors_{doc.id}",
+                            use_container_width=True,
+                        ):
+                            try:
+                                removed_vectors = (
+                                    active_indexing_service.delete_document_vectors(
+                                        workspace_id, doc.id
+                                    )
+                                )
+                                st.session_state[_DOCUMENTS_FLASH_KEY] = (
+                                    "info",
+                                    f"'{doc.filename}': deleted {removed_vectors} stored vector(s) from ChromaDB.",
+                                )
+                            except (VectorStoreError, DatabaseError) as exc:
+                                st.session_state[_DOCUMENTS_FLASH_KEY] = (
+                                    "error",
+                                    f"'{doc.filename}': {exc}",
+                                )
+                            st.rerun()
                     if st.session_state.get(_CONFIRM_DELETE_DOC_KEY) != doc.id:
                         if st.button(
                             "Remove",
@@ -240,6 +364,16 @@ def render_documents_page(
                         ):
                             try:
                                 removed_name = doc.filename
+                                try:
+                                    active_indexing_service.delete_document_vectors(
+                                        workspace_id, doc.id
+                                    )
+                                except VectorStoreError as exc:
+                                    LOGGER.warning(
+                                        "Vector cleanup failed for '%s': %s",
+                                        doc.document_uid,
+                                        exc,
+                                    )
                                 service.delete_document(workspace_id, doc.id)
                                 st.session_state.pop(_CONFIRM_DELETE_DOC_KEY, None)
                                 st.session_state[_DOCUMENTS_FLASH_KEY] = (
@@ -274,3 +408,24 @@ def render_documents_page(
                                     f"**Page {page.page_number}** ({page.char_count:,} chars)"
                                 )
                                 st.text(page.text_content)
+                if doc.vector_status in {"indexed", "stale"} and doc.vector_chunk_count > 0:
+                    try:
+                        stored_vectors = active_indexing_service.list_document_vectors(
+                            workspace_id, doc.id, include_embeddings=False
+                        )
+                    except (IndexingError, VectorStoreError, DatabaseError) as exc:
+                        st.error(f"Could not inspect ChromaDB chunks: {exc}")
+                        stored_vectors = []
+                    with st.expander(
+                        f"View Indexed Chunks ({len(stored_vectors)} vector(s) in ChromaDB)"
+                    ):
+                        if not stored_vectors:
+                            st.info("No vectors currently found in ChromaDB for this document.")
+                        else:
+                            for vec in stored_vectors:
+                                st.caption(
+                                    f"Chunk `{vec.chunk_id}` | Page {vec.page_number} | "
+                                    f"Chunk #{vec.chunk_index} | {vec.char_count:,} chars | "
+                                    f"{vec.embedding_dimension}D ({vec.embedding_model})"
+                                )
+                                st.text(vec.text)

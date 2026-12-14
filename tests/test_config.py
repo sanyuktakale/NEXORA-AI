@@ -62,6 +62,9 @@ class TestSettings(unittest.TestCase):
                 "GNANI_API_KEY",
                 "CHROMA_DB_PATH",
                 "SQLITE_DB_PATH",
+                "EMBEDDING_MODEL",
+                "CHUNK_SIZE",
+                "CHUNK_OVERLAP",
             }
         }
         with patch.dict(os.environ, clean_env, clear=True):
@@ -70,6 +73,9 @@ class TestSettings(unittest.TestCase):
         self.assertEqual(settings.app_name, "NEXORA AI")
         self.assertEqual(settings.app_env, "development")
         self.assertEqual(settings.app_port, 8501)
+        self.assertEqual(settings.embedding_model, "all-MiniLM-L6-v2")
+        self.assertEqual(settings.chunk_size, 800)
+        self.assertEqual(settings.chunk_overlap, 150)
         self.assertEqual(settings.data_dir, PROJECT_ROOT / "data")
         self.assertEqual(settings.assets_dir, PROJECT_ROOT / "assets")
         self.assertFalse(settings.has_gemini_key)

@@ -16,7 +16,10 @@ from components.pages import (
 from config.settings import get_settings
 from database.sqlite_manager import DatabaseError
 from services.ai_service import AIService
+from services.chunking_service import TextChunker
 from services.document_service import DocumentService
+from services.embedding_service import EmbeddingService
+from services.indexing_service import VectorIndexingService
 from services.notes_service import NotesService
 from services.pdf_service import PDFProcessingService
 from services.workspace_service import WorkspaceService
@@ -55,10 +58,22 @@ def main() -> None:
         document_service = DocumentService(
             workspace_service.sqlite_manager,
             settings.data_dir / "documents",
+            vector_store=workspace_service.vector_store,
         )
         pdf_service = PDFProcessingService(
             workspace_service.sqlite_manager,
             document_service,
+        )
+        chunker = TextChunker(
+            chunk_size=settings.chunk_size,
+            chunk_overlap=settings.chunk_overlap,
+        )
+        embedding_service = EmbeddingService(model_name=settings.embedding_model)
+        indexing_service = VectorIndexingService(
+            workspace_service.sqlite_manager,
+            workspace_service.vector_store,
+            chunker,
+            embedding_service,
         )
     except OSError as exc:
         LOGGER.exception("Workspace directory initialization error: %s", exc)
@@ -94,6 +109,7 @@ def main() -> None:
                 status,
                 document_service=document_service,
                 pdf_service=pdf_service,
+                indexing_service=indexing_service,
             )
         else:
             renderer = PAGE_RENDERERS.get(selected_page)

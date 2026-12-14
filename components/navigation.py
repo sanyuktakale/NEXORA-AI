@@ -73,7 +73,7 @@ def render_sidebar(app_name: str, app_env: str) -> str:
     with st.sidebar:
         st.title(app_name)
         st.caption("Your Personal AI Knowledge Workspace")
-        st.caption(f"Cycle 7 | Environment: `{app_env}`")
+        st.caption(f"Cycle 8 | Environment: `{app_env}`")
         st.divider()
 
         selected_page = st.radio(

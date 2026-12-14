@@ -10,9 +10,15 @@ from database.sqlite_manager import (
     SQLiteManager,
     WorkspaceRecord,
 )
-from database.vector_store import VectorStoreManager
+from database.vector_store import (
+    DEFAULT_COLLECTION_NAME,
+    StoredVectorRecord,
+    VectorStoreError,
+    VectorStoreManager,
+)
 
 __all__ = [
+    "DEFAULT_COLLECTION_NAME",
     "DEFAULT_WORKSPACE_KEY",
     "DEFAULT_WORKSPACE_NAME",
     "DatabaseError",
@@ -20,6 +26,8 @@ __all__ = [
     "DocumentRecord",
     "NoteRecord",
     "SQLiteManager",
+    "StoredVectorRecord",
+    "VectorStoreError",
     "VectorStoreManager",
     "WorkspaceRecord",
 ]
