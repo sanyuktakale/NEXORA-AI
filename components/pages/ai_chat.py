@@ -6,13 +6,11 @@ import streamlit as st
 
 from components.layout import render_empty_state, render_page_intro
 from config.settings import get_settings
-from services.ai_service import AIService, AIServiceError, MAX_INPUT_CHARS
+from services.ai_service import AIService, AIServiceError
 from services.workspace_service import WorkspaceStatus
 
 CHAT_HISTORY_KEY = "nexora_ai_chat_history"
 CHAT_ERROR_KEY = "nexora_ai_chat_error"
-CHAT_VERIFIED_MODEL_KEY = "nexora_ai_chat_verified_model"
-CHAT_TRUNCATED_KEY = "nexora_ai_chat_truncated"
 
 
 def _get_ai_service(provided: AIService | None) -> AIService:
@@ -32,11 +30,9 @@ def _init_chat_state() -> list[dict[str, str]]:
 
 
 def reset_chat_conversation() -> None:
-    """Clear the active session conversation history, verification, and error banner."""
+    """Clear the active session conversation history and error banner."""
     st.session_state[CHAT_HISTORY_KEY] = []
     st.session_state.pop(CHAT_ERROR_KEY, None)
-    st.session_state.pop(CHAT_VERIFIED_MODEL_KEY, None)
-    st.session_state.pop(CHAT_TRUNCATED_KEY, None)
 
 
 def render_ai_chat_page(
@@ -55,22 +51,16 @@ def render_ai_chat_page(
     service = _get_ai_service(ai_service)
     history = _init_chat_state()
     has_active_error = bool(st.session_state.get(CHAT_ERROR_KEY))
-    verified_model = st.session_state.get(CHAT_VERIFIED_MODEL_KEY)
 
     top_left, top_right = st.columns([3, 1])
     with top_left:
-        if not service.is_configured:
-            st.caption("Gemini Status: API key missing (`GEMINI_API_KEY` not set)")
-        elif verified_model:
+        if service.is_configured:
             st.caption(
-                f"Gemini Status: Verified (`{verified_model}`) | "
+                f"Gemini Status: Connected (`{service.model_name}`) | "
                 "General chat mode (no document RAG in Cycle 6)"
             )
         else:
-            st.caption(
-                f"Gemini Key: Configured (`{service.model_name}`, awaiting live request) | "
-                "General chat mode (no document RAG in Cycle 6)"
-            )
+            st.caption("Gemini Status: API key missing (`GEMINI_API_KEY` not set)")
     with top_right:
         st.button(
             "New Conversation",
@@ -108,17 +98,11 @@ def render_ai_chat_page(
             content = message.get("content", "")
             with st.chat_message(role):
                 st.markdown(content)
-        if st.session_state.get(CHAT_TRUNCATED_KEY):
-            st.info(
-                "Note: The last response reached the output token limit and may be "
-                "incomplete. Ask 'continue' to see more."
-            )
 
     prompt = st.chat_input(
         "Ask NEXORA AI a question..."
         if service.is_configured
         else "Configure GEMINI_API_KEY in .env to enable AI Chat.",
-        max_chars=MAX_INPUT_CHARS,
         disabled=not service.is_configured,
     )
 
@@ -133,7 +117,6 @@ def render_ai_chat_page(
     # Clear any prior error before sending the new request, then rerun once
     # after state updates so New Conversation and the single error/reply sync.
     st.session_state.pop(CHAT_ERROR_KEY, None)
-    st.session_state.pop(CHAT_TRUNCATED_KEY, None)
     error_slot.empty()
 
     prior_history = list(history)
@@ -145,14 +128,8 @@ def render_ai_chat_page(
             reply = service.send_message(clean_prompt, history=prior_history)
     except AIServiceError as exc:
         st.session_state[CHAT_ERROR_KEY] = str(exc)
-        st.session_state.pop(CHAT_VERIFIED_MODEL_KEY, None)
         st.rerun()
         return
-
-    if reply.from_api:
-        st.session_state[CHAT_VERIFIED_MODEL_KEY] = reply.model
-    if reply.truncated:
-        st.session_state[CHAT_TRUNCATED_KEY] = True
 
     history.append({"role": "user", "content": clean_prompt})
     history.append({"role": "assistant", "content": reply.text})

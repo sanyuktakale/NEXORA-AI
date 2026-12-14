@@ -28,23 +28,15 @@ from utils.helpers import (
 
 LOGGER = get_logger("nexora.services.ai")
 
-DEFAULT_MAX_OUTPUT_TOKENS = 2048
+DEFAULT_MAX_OUTPUT_TOKENS = 1024
 DEFAULT_TEMPERATURE = 0.4
 MAX_HISTORY_MESSAGES = 20
-MAX_INPUT_CHARS = 4000
-DEFAULT_REQUEST_TIMEOUT_MS = 30_000
-DEFAULT_RETRY_ATTEMPTS = 2
 
 DEFAULT_SYSTEM_INSTRUCTION = (
     "You are NEXORA AI, a helpful and professional personal knowledge assistant. "
-    "Explain technical topics clearly and objectively in beginner-friendly language, "
-    "using short paragraphs, bullet points, or runnable code blocks when helpful. "
-    "Avoid exaggerated claims or hype, state technical distinctions accurately "
-    "(for example, compiling source code to bytecode versus executing it on an "
-    "interpreter/virtual machine), and when writing code include an explanation, "
-    "sample input/output, and edge-case handling. Admit honestly when you do not "
-    "know something or cannot verify a fact, and never invent answers for unknown "
-    "technologies or events. In this release, you do not have access to the user's "
+    "Explain technical topics simply, structure your answers clearly with short "
+    "paragraphs or bullet points when helpful, and admit honestly when you do not "
+    "know something. In this release, you do not have access to the user's "
     "uploaded documents or personal notes, and RAG/vector search is not active "
     "yet—never pretend to read uploaded files or claim document retrieval exists."
 )
@@ -252,9 +244,6 @@ class ChatResponse:
 
     text: str
     model: str
-    truncated: bool = False
-    total_tokens: int | None = None
-    from_api: bool = True
 
 
 _EXCLUDED_MODEL_TAGS: tuple[str, ...] = (
@@ -299,8 +288,6 @@ class AIService:
         system_instruction: str | None = None,
         max_output_tokens: int = DEFAULT_MAX_OUTPUT_TOKENS,
         temperature: float = DEFAULT_TEMPERATURE,
-        request_timeout_ms: int = DEFAULT_REQUEST_TIMEOUT_MS,
-        max_input_chars: int = MAX_INPUT_CHARS,
     ) -> None:
         self._api_key = settings.gemini_api_key.strip()
         self._model_name = settings.gemini_model.strip() or DEFAULT_GEMINI_MODEL
@@ -312,8 +299,6 @@ class AIService:
         )
         self._max_output_tokens = max_output_tokens
         self._temperature = temperature
-        self._request_timeout_ms = request_timeout_ms
-        self._max_input_chars = max_input_chars
 
     @property
     def is_configured(self) -> bool:
@@ -342,18 +327,7 @@ class AIService:
                 "set `GEMINI_API_KEY` to enable AI Chat."
             )
         if self._client is None:
-            http_options = genai_types.HttpOptions(
-                timeout=self._request_timeout_ms,
-                retry_options=genai_types.HttpRetryOptions(
-                    attempts=DEFAULT_RETRY_ATTEMPTS,
-                    initial_delay=1.0,
-                    max_delay=4.0,
-                ),
-            )
-            self._client = genai.Client(
-                api_key=self._api_key,
-                http_options=http_options,
-            )
+            self._client = genai.Client(api_key=self._api_key)
         return self._client
 
     def list_available_models(self) -> list[str]:
@@ -428,11 +402,6 @@ class AIService:
                 "Gemini could not process the request (HTTP 400). Try shortening "
                 "or rephrasing your message."
             )
-        if code is not None and 500 <= int(code) < 600:
-            return AIProviderError(
-                f"Gemini service is temporarily unavailable (HTTP {code}). "
-                "Please try again in a moment."
-            )
         return AIProviderError(
             f"Gemini API returned an unexpected error (HTTP {code or 'unknown'}). "
             "Please try again shortly."
@@ -461,22 +430,12 @@ class AIService:
         if not isinstance(message, str) or not message.strip():
             raise AIValidationError("Please enter a message before sending.")
 
-        clean_message = message.strip()
-        if len(clean_message) > self._max_input_chars:
-            raise AIValidationError(
-                f"Message is too long ({len(clean_message)} characters). "
-                f"Please keep prompts under {self._max_input_chars} characters."
-            )
-
         client = self._get_client()
+        clean_message = message.strip()
 
         deterministic_reply = try_answer_date_query(clean_message)
         if deterministic_reply is not None:
-            return ChatResponse(
-                text=deterministic_reply,
-                model=self._model_name,
-                from_api=False,
-            )
+            return ChatResponse(text=deterministic_reply, model=self._model_name)
 
         contents = self._build_contents(clean_message, history=history)
         config = genai_types.GenerateContentConfig(
@@ -504,8 +463,6 @@ class AIService:
                         response = self._call_generate_content(
                             client, active_model, contents, config
                         )
-                        # Cache resolved fallback model so subsequent turns avoid repeated 404s.
-                        self._model_name = active_model
                     except genai_errors.APIError as retry_exc:
                         raise self._map_api_error(retry_exc) from retry_exc
                     except Exception as retry_exc:
@@ -528,37 +485,12 @@ class AIService:
                 "internet connection and try again."
             ) from exc
 
-        candidates = getattr(response, "candidates", None) or []
-        finish_reason = (
-            str(getattr(candidates[0], "finish_reason", "")).upper()
-            if candidates
-            else ""
-        )
-        truncated = "MAX_TOKENS" in finish_reason
-
-        usage = getattr(response, "usage_metadata", None)
-        total_tokens = (
-            getattr(usage, "total_token_count", None) if usage is not None else None
-        )
-
         reply_text = (getattr(response, "text", None) or "").strip()
         if not reply_text:
-            prompt_feedback = getattr(response, "prompt_feedback", None)
-            block_reason = getattr(prompt_feedback, "block_reason", None)
-            if block_reason:
-                raise AIProviderError(
-                    "Gemini could not generate a response for that prompt due to "
-                    "safety/content filters. Please rephrase your question."
-                )
             raise AIProviderError(
                 "Gemini returned an empty response. Please try rephrasing your question."
             )
-        return ChatResponse(
-            text=reply_text,
-            model=active_model,
-            truncated=truncated,
-            total_tokens=total_tokens,
-        )
+        return ChatResponse(text=reply_text, model=active_model)
 
     def generate_response(self, prompt: str) -> str:
         """Convenience wrapper returning plain text for single-turn prompts."""
