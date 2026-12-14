@@ -45,6 +45,15 @@ DEFAULT_SYSTEM_INSTRUCTION = (
     "sample input/output, and edge-case handling. Admit honestly when you do not "
     "know something or cannot verify a fact, and never invent answers for unknown "
     "technologies or events. In this release, you do not have access to the user's "
+DEFAULT_MAX_OUTPUT_TOKENS = 1024
+DEFAULT_TEMPERATURE = 0.4
+MAX_HISTORY_MESSAGES = 20
+
+DEFAULT_SYSTEM_INSTRUCTION = (
+    "You are NEXORA AI, a helpful and professional personal knowledge assistant. "
+    "Explain technical topics simply, structure your answers clearly with short "
+    "paragraphs or bullet points when helpful, and admit honestly when you do not "
+    "know something. In this release, you do not have access to the user's "
     "uploaded documents or personal notes, and RAG/vector search is not active "
     "yet—never pretend to read uploaded files or claim document retrieval exists."
 )
@@ -354,6 +363,7 @@ class AIService:
                 api_key=self._api_key,
                 http_options=http_options,
             )
+            self._client = genai.Client(api_key=self._api_key)
         return self._client
 
     def list_available_models(self) -> list[str]:
@@ -477,6 +487,12 @@ class AIService:
                 model=self._model_name,
                 from_api=False,
             )
+        client = self._get_client()
+        clean_message = message.strip()
+
+        deterministic_reply = try_answer_date_query(clean_message)
+        if deterministic_reply is not None:
+            return ChatResponse(text=deterministic_reply, model=self._model_name)
 
         contents = self._build_contents(clean_message, history=history)
         config = genai_types.GenerateContentConfig(
@@ -559,6 +575,12 @@ class AIService:
             truncated=truncated,
             total_tokens=total_tokens,
         )
+        reply_text = (getattr(response, "text", None) or "").strip()
+        if not reply_text:
+            raise AIProviderError(
+                "Gemini returned an empty response. Please try rephrasing your question."
+            )
+        return ChatResponse(text=reply_text, model=active_model)
 
     def generate_response(self, prompt: str) -> str:
         """Convenience wrapper returning plain text for single-turn prompts."""

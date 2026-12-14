@@ -29,6 +29,12 @@ from services.ai_service import (
     DEFAULT_SYSTEM_INSTRUCTION,
     MAX_HISTORY_MESSAGES,
     MAX_INPUT_CHARS,
+from components.pages.ai_chat import CHAT_ERROR_KEY, CHAT_HISTORY_KEY
+from config.settings import PROJECT_ROOT, Settings, reset_settings_cache
+from services.ai_service import (
+    DEFAULT_MAX_OUTPUT_TOKENS,
+    DEFAULT_SYSTEM_INSTRUCTION,
+    MAX_HISTORY_MESSAGES,
     AIConfigurationError,
     AIProviderError,
     AIService,
