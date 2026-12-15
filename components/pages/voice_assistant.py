@@ -241,6 +241,7 @@ def render_voice_assistant_page(
         )
 
         if transcribe_clicked and chosen_audio is not None:
+            st.session_state.pop(VOICE_META_KEY, None)
             st.session_state.pop(VOICE_STT_ERROR_KEY, None)
             st.session_state.pop(VOICE_STT_INFO_KEY, None)
             audio_name = getattr(chosen_audio, "name", None) or "recorded_voice.wav"
@@ -270,8 +271,9 @@ def render_voice_assistant_page(
     # Step 2: Review & correct transcription (also works directly as text-input fallback).
     with st.container(border=True):
         st.markdown("#### 2. Review & Edit Transcription (or Text Fallback)")
+        stt_error = st.session_state.get(VOICE_STT_ERROR_KEY)
         meta = st.session_state.get(VOICE_META_KEY)
-        if isinstance(meta, dict):
+        if isinstance(meta, dict) and not stt_error:
             meta_parts = [
                 f"Source: `{meta.get('filename', '')}`",
                 f"Model: `{meta.get('model', '')}`",
@@ -280,6 +282,11 @@ def render_voice_assistant_page(
             if meta.get("request_id"):
                 meta_parts.append(f"Request ID: `{meta['request_id']}`")
             st.caption(" | ".join(meta_parts))
+        elif stt_error:
+            st.caption(
+                "Latest transcription attempt failed. Previous transcription metadata was "
+                "cleared; any text below is preserved from an earlier entry or manual fallback."
+            )
         else:
             st.caption(
                 "No audio transcribed yet. Transcribe a clip above or type your "

@@ -17,9 +17,11 @@ import requests
 from streamlit.testing.v1 import AppTest
 
 from components.navigation import NAV_STATE_KEY
+from components.pages.ai_chat import CHAT_HISTORY_KEY
 from components.pages.voice_assistant import (
     VOICE_AI_RESPONSE_KEY,
     VOICE_META_KEY,
+    VOICE_STT_ERROR_KEY,
     VOICE_TRANSCRIPT_KEY,
 )
 from config.settings import PROJECT_ROOT, Settings, reset_settings_cache
@@ -507,8 +509,94 @@ class TestVoiceAssistantUI(unittest.TestCase):
                 self.assertIn("Gemini service unavailable", at.error[0].value)
                 reset_settings_cache()
 
+    def test_transcribe_button_success_then_failure_clears_stale_metadata(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            env = self._isolated_env(tmpdir)
+            wav_bytes = _make_wav_bytes(0.4)
+            current_upload: list[object] = [_FakeUploadedAudio("first.wav", wav_bytes)]
+            should_fail = [False]
+            chat_history_snapshot = [{"role": "user", "content": "Keep unrelated chat"}]
+
+            def fake_file_uploader(*_args: object, **_kwargs: object) -> object:
+                return current_upload[0]
+
+            def fake_transcribe_bytes(
+                _self: object,
+                filename: str,
+                audio_bytes: bytes,
+                *,
+                language_code: str | None = None,
+                model: str | None = None,
+            ) -> TranscriptionResult:
+                if should_fail[0]:
+                    raise SpeechProviderError("Gnani STT request timed out after 30s.")
+                return TranscriptionResult(
+                    transcript="First clip transcript",
+                    model=model or "prisma-v3.0",
+                    language_code=language_code or "indic-auto",
+                    detected_language_code="en-IN",
+                    request_id="req-first-1",
+                    filename=filename,
+                    file_size_bytes=len(audio_bytes),
+                    duration_seconds=0.4,
+                    processing_time_seconds=0.12,
+                )
+
+            with (
+                patch.dict(os.environ, env, clear=True),
+                patch("config.settings.load_dotenv"),
+                patch("streamlit.file_uploader", side_effect=fake_file_uploader),
+                patch(
+                    "services.speech_service.SpeechService.transcribe_bytes",
+                    new=fake_transcribe_bytes,
+                ),
+            ):
+                reset_settings_cache()
+                at = AppTest.from_file(str(PROJECT_ROOT / "app.py"))
+                at.session_state[NAV_STATE_KEY] = "Voice Assistant"
+                at.session_state[CHAT_HISTORY_KEY] = list(chat_history_snapshot)
+                at.run(timeout=10)
+                self.assertFalse(at.exception)
+                self.assertEqual(len(at.error), 0)
+
+                # First transcription succeeds when clicking the actual Transcribe Audio button.
+                transcribe_btn = next(b for b in at.button if b.key == "voice_transcribe_btn")
+                self.assertFalse(transcribe_btn.disabled)
+                transcribe_btn.click().run(timeout=10)
+
+                self.assertFalse(at.exception)
+                self.assertEqual(len(at.error), 0)
+                self.assertEqual(at.text_area[0].value, "First clip transcript")
+                self.assertIn(VOICE_META_KEY, at.session_state)
+                self.assertEqual(at.session_state[VOICE_META_KEY]["filename"], "first.wav")
+                self.assertEqual(at.session_state[VOICE_META_KEY]["request_id"], "req-first-1")
+                captions_after_first = "\n".join(c.value for c in at.caption)
+                self.assertIn("first.wav", captions_after_first)
+                self.assertIn("req-first-1", captions_after_first)
+
+                # Second upload fails: previous metadata must be cleared and error displayed.
+                current_upload[0] = _FakeUploadedAudio("second_fail.wav", wav_bytes)
+                should_fail[0] = True
+                transcribe_btn = next(b for b in at.button if b.key == "voice_transcribe_btn")
+                transcribe_btn.click().run(timeout=10)
+
+                self.assertFalse(at.exception)
+                self.assertNotIn(VOICE_META_KEY, at.session_state)
+                self.assertIn(VOICE_STT_ERROR_KEY, at.session_state)
+                self.assertEqual(len(at.error), 1)
+                self.assertIn("Gnani STT request timed out after 30s.", at.error[0].value)
+
+                captions_after_second = "\n".join(c.value for c in at.caption)
+                self.assertNotIn("req-first-1", captions_after_second)
+                self.assertNotIn("Source: `first.wav`", captions_after_second)
+                self.assertIn("Latest transcription attempt failed", captions_after_second)
+                # Unrelated AI Chat session history remains intact.
+                self.assertEqual(at.session_state[CHAT_HISTORY_KEY], chat_history_snapshot)
+                reset_settings_cache()
+
     def test_no_api_credentials_committed_in_env_example_or_repo(self) -> None:
         env_example = (PROJECT_ROOT / ".env.example").read_text(encoding="utf-8")
+        self.assertIn("GNANI_STT_URL=https://api.vachana.ai/stt/v3", env_example)
         for line in env_example.splitlines():
             if line.strip().startswith("GNANI_API_KEY="):
                 self.assertEqual(line.strip(), "GNANI_API_KEY=")
