@@ -49,47 +49,141 @@ from services.rag_service import (
 )
 from services.workspace_service import WorkspaceService
 
+# General-purpose English function words (articles, pronouns, auxiliaries,
+# prepositions, conjunctions, and question words) with zero dataset-specific
+# or domain-specific entries.
 _STOPWORDS = frozenset(
     {
+        "a",
+        "about",
+        "above",
+        "after",
+        "again",
+        "against",
+        "all",
+        "am",
+        "an",
+        "and",
+        "any",
+        "are",
+        "as",
+        "at",
+        "be",
+        "because",
+        "been",
+        "before",
+        "being",
+        "below",
+        "between",
+        "both",
+        "but",
+        "by",
+        "can",
+        "could",
+        "did",
+        "do",
+        "does",
+        "doing",
+        "down",
+        "during",
+        "each",
+        "few",
+        "for",
+        "from",
+        "further",
+        "had",
+        "has",
+        "have",
+        "having",
+        "he",
+        "her",
+        "here",
+        "hers",
+        "herself",
+        "him",
+        "himself",
+        "his",
+        "how",
+        "i",
+        "if",
+        "in",
+        "into",
+        "is",
+        "it",
+        "its",
+        "itself",
+        "just",
+        "may",
+        "me",
+        "might",
+        "more",
+        "most",
+        "must",
+        "my",
+        "myself",
+        "no",
+        "nor",
+        "not",
+        "now",
+        "of",
+        "off",
+        "on",
+        "once",
+        "only",
+        "or",
+        "other",
+        "our",
+        "ours",
+        "ourselves",
+        "out",
+        "over",
+        "own",
+        "same",
+        "she",
+        "should",
+        "so",
+        "some",
+        "such",
+        "than",
+        "that",
+        "the",
+        "their",
+        "theirs",
+        "them",
+        "themselves",
+        "then",
+        "there",
+        "these",
+        "they",
+        "this",
+        "those",
+        "through",
+        "to",
+        "too",
+        "under",
+        "until",
+        "up",
+        "very",
+        "was",
+        "we",
+        "were",
         "what",
         "when",
         "where",
         "which",
+        "while",
         "who",
         "whom",
         "whose",
         "why",
-        "how",
-        "does",
-        "did",
-        "do",
-        "is",
-        "are",
-        "was",
-        "were",
-        "be",
-        "been",
-        "the",
-        "and",
-        "for",
+        "will",
         "with",
-        "that",
-        "this",
-        "from",
-        "into",
-        "use",
-        "used",
-        "using",
-        "compare",
-        "between",
-        "handled",
-        "allowed",
-        "documented",
-        "generates",
-        "percentage",
-        "nexora",
-        "project",
-        "aurora",
+        "would",
+        "you",
+        "your",
+        "yours",
+        "yourself",
+        "yourselves",
     }
 )
 
@@ -102,26 +196,49 @@ _SOURCE_BLOCK_RE = re.compile(
 
 
 def _stem_token(tok: str) -> str:
-    for suffix in ("ing", "ed", "es", "s"):
-        if len(tok) > len(suffix) + 3 and tok.endswith(suffix):
-            return tok[: -len(suffix)]
-    return tok
+    """Apply lightweight generic English suffix normalization."""
+    word = tok
+    if len(word) > 4 and word.endswith("es"):
+        word = word[:-2]
+    elif len(word) > 4 and word.endswith("s"):
+        word = word[:-1]
+    for suffix in ("ing", "ed"):
+        if len(word) > len(suffix) + 3 and word.endswith(suffix):
+            word = word[: -len(suffix)]
+            if len(word) >= 4 and word[-1] == word[-2] and word[-1] not in {"s", "l"}:
+                word = word[:-1]
+            break
+    return word
 
 
 def _tokenize(text: str) -> set[str]:
+    """Normalize text into meaningful alphanumeric stems without dataset heuristics."""
     return {
         _stem_token(tok)
-        for tok in re.findall(r"[a-z0-9_.-]+", text.lower())
+        for tok in re.findall(r"[a-z0-9]+", text.lower())
         if len(tok) >= 2 and tok not in _STOPWORDS
     }
 
 
-class _GroundedContextModelsAPI:
-    """Context-only Gemini double used for offline RAG pipeline evaluation.
+def _split_clauses(question: str) -> list[str]:
+    """Split compound questions on conjunction boundaries for per-clause checks."""
+    return [
+        part.strip()
+        for part in re.split(r"\band\b", question, flags=re.IGNORECASE)
+        if part.strip()
+    ]
 
-    Reads only ``<retrieved_context>`` and ``Question:`` from the RAG prompt
-    (never accesses dataset ground-truth answers) to verify whether retrieved
-    chunks genuinely contain sufficient facts to support an answer.
+
+class _GroundedContextModelsAPI:
+    """Deterministic offline LLM simulator for repeatable RAG retrieval checks.
+
+    Reads only ``<retrieved_context>`` and ``Question:`` from the rendered RAG
+    prompt (never case IDs, dataset labels, expected filenames, or expected
+    answers) and checks general meaningful-term coverage and sentence-level
+    co-occurrence.
+
+    Limitation: lexical token/clause overlap verifies that retrieved chunks
+    cover query terms, and is **not** equivalent to Gemini semantic reasoning.
     """
 
     def __init__(self, model_name: str = "mocked-grounded-rag-eval") -> None:
@@ -149,34 +266,40 @@ class _GroundedContextModelsAPI:
             return SimpleNamespace(text=INSUFFICIENT_CONTEXT_MESSAGE)
 
         q_tokens = _tokenize(question)
-        all_context_tokens = _tokenize(context_body)
-
-        # Check overall question coverage plus distinctive domain anchors
-        q_overlap = q_tokens & all_context_tokens
-        specific_missing = [
-            tok
-            for tok in q_tokens
-            if tok in {"q4", "market", "auditor", "legal", "sourdough", "focaccia", "oven", "bak", "hydration", "password", "hash", "scrypt"}
-            and tok not in all_context_tokens
-        ]
-        if specific_missing or (len(q_overlap) / len(q_tokens) < 0.35):
+        if not q_tokens:
             return SimpleNamespace(text=INSUFFICIENT_CONTEXT_MESSAGE)
 
-        # Also check multi-entity clauses joined by "and" when both sides introduce major topics
-        clauses = [
-            part.strip()
-            for part in re.split(r"\band\b", question, flags=re.IGNORECASE)
-            if part.strip()
-        ]
+        context_text_only = "\n".join(body for _, body in blocks)
+        all_context_tokens = _tokenize(context_text_only)
+        if not all_context_tokens:
+            return SimpleNamespace(text=INSUFFICIENT_CONTEXT_MESSAGE)
+
+        q_overlap = q_tokens & all_context_tokens
+        min_required_hits = 1 if len(q_tokens) == 1 else 2
+        if len(q_overlap) < min_required_hits:
+            return SimpleNamespace(text=INSUFFICIENT_CONTEXT_MESSAGE)
+
+        overall_coverage = len(q_overlap) / len(q_tokens)
+        if overall_coverage < 0.60:
+            return SimpleNamespace(text=INSUFFICIENT_CONTEXT_MESSAGE)
+
+        # Ensure every substantive clause in compound questions has adequate support.
+        clauses = _split_clauses(question)
         if len(clauses) > 1:
             for clause in clauses:
                 clause_tokens = _tokenize(clause)
-                if len(clause_tokens) >= 3 and len(clause_tokens & all_context_tokens) / len(clause_tokens) < 0.30:
-                    return SimpleNamespace(text=INSUFFICIENT_CONTEXT_MESSAGE)
+                if len(clause_tokens) >= 2:
+                    clause_hits = len(clause_tokens & all_context_tokens)
+                    if clause_hits < 2 or (clause_hits / len(clause_tokens)) < 0.50:
+                        return SimpleNamespace(text=INSUFFICIENT_CONTEXT_MESSAGE)
 
-        # Select matching sentences from retrieved blocks with highest query overlap.
+        # Require supporting evidence at the sentence level (2+ meaningful terms for
+        # multi-term questions) so isolated single common words do not pass.
+        min_sentence_hits = 1 if len(q_tokens) == 1 else 2
         selected_snippets: list[str] = []
         used_sentences: set[str] = set()
+        strong_sentence_found = False
+
         for src_num, block_text in blocks:
             sentences = [
                 s.strip() for s in re.split(r"(?<=[.!?])\s+|\n+", block_text) if s.strip()
@@ -184,11 +307,12 @@ class _GroundedContextModelsAPI:
             for sentence in sentences:
                 sent_tokens = _tokenize(sentence)
                 overlap = len(q_tokens & sent_tokens)
-                if overlap >= 1 and sentence not in used_sentences:
+                if overlap >= min_sentence_hits and sentence not in used_sentences:
+                    strong_sentence_found = True
                     used_sentences.add(sentence)
                     selected_snippets.append(f"{sentence} [Source {src_num}]")
 
-        if not selected_snippets:
+        if not strong_sentence_found or not selected_snippets:
             return SimpleNamespace(text=INSUFFICIENT_CONTEXT_MESSAGE)
 
         return SimpleNamespace(text=" ".join(selected_snippets))
@@ -211,6 +335,8 @@ class RAGEvalCaseResult:
     retrieval_hit: bool
     generated_answer: str
     cited_sources: list[str]
+    citation_precision: float
+    citation_recall: float
     citation_valid: bool
     insufficient_context: bool
     grounded_pass: bool
@@ -233,12 +359,25 @@ class RAGEvaluationReport:
     failed_cases: int
     retrieval_hit_rate: float
     citation_validity_rate: float
+    citation_precision_rate: float
+    citation_recall_rate: float
     insufficient_handling_rate: float
     average_latency_ms: float
     case_results: list[RAGEvalCaseResult] = field(default_factory=list)
 
 
 def _evaluate_case(case: RAGEvalCase, result: RAGResult, latency_ms: float) -> RAGEvalCaseResult:
+    """Score retrieval coverage, groundedness, citation precision, and citation recall.
+
+    Citation rules:
+    - Duplicate source citations are deduplicated so repeated references to the same
+      ``(filename, page_number)`` never inflate coverage or precision.
+    - All cited source numbers are verified against retrieved ``RAGResult.sources``
+      metadata (`verified_chunk`, `chunk_id`, `document_uid`, `page_number > 0`).
+    - For single- and multi-source answerable cases, ``citation_valid`` requires zero
+      invalid/unverified citations AND complete coverage (``citation_recall == 1.0``)
+      of all annotated ``expected_sources``.
+    """
     retrieved_dicts = [
         {
             "source_number": src.source_number,
@@ -251,6 +390,7 @@ def _evaluate_case(case: RAGEvalCase, result: RAGResult, latency_ms: float) -> R
     ]
     retrieved_pairs = {(src.filename, src.page_number) for src in result.sources}
     expected_pairs = tuple((exp.filename, exp.page_number) for exp in case.expected_sources)
+    expected_set = set(expected_pairs)
 
     if case.expect_insufficient:
         retrieval_hit = True
@@ -258,25 +398,82 @@ def _evaluate_case(case: RAGEvalCase, result: RAGResult, latency_ms: float) -> R
         retrieval_hit = all(pair in retrieved_pairs for pair in expected_pairs)
 
     source_by_num = {src.source_number: src for src in result.sources}
-    cited_sources: list[str] = []
-    for num in result.cited_source_numbers:
-        src = source_by_num.get(num)
-        if src is not None:
-            cited_sources.append(f"[Source {num}] {src.filename} (Page {src.page_number})")
+    unique_cited_nums = list(dict.fromkeys(result.cited_source_numbers))
+    unique_invalid_nums = list(dict.fromkeys(result.invalid_citations))
 
-    if result.invalid_citations or result.citation_warning:
-        citation_valid = False
+    cited_sources: list[str] = []
+    cited_pairs: set[tuple[str, int]] = set()
+    unmatched_valid_nums: list[int] = []
+    unverified_cited_nums: list[int] = []
+
+    for num in unique_cited_nums:
+        src = source_by_num.get(num)
+        if src is None:
+            unmatched_valid_nums.append(num)
+            continue
+        is_verified = bool(
+            src.verified_chunk
+            and src.chunk_id
+            and src.document_uid
+            and src.page_number > 0
+        )
+        cited_sources.append(f"[Source {num}] {src.filename} (Page {src.page_number})")
+        if not is_verified:
+            unverified_cited_nums.append(num)
+            continue
+        cited_pairs.add((src.filename, src.page_number))
+
+    bad_ref_count = (
+        len(unique_invalid_nums)
+        + len(unmatched_valid_nums)
+        + len(unverified_cited_nums)
+    )
+    has_invalid_refs = bool(bad_ref_count > 0 or result.citation_warning)
+
+    citation_notes: list[str] = []
+    if has_invalid_refs:
+        citation_notes.append(
+            f"Invalid citation reference(s) (invalid={unique_invalid_nums}, "
+            f"unmatched={unmatched_valid_nums}, unverified={unverified_cited_nums})"
+        )
+
+    if expected_set:
+        matched_expected = cited_pairs & expected_set
+        missing_expected = sorted(expected_set - cited_pairs)
+        citation_recall = len(matched_expected) / len(expected_set)
+        total_cited_units = len(cited_pairs) + bad_ref_count
+        citation_precision = (
+            len(matched_expected) / total_cited_units if total_cited_units > 0 else 0.0
+        )
+        citation_valid = (
+            (not has_invalid_refs)
+            and bool(cited_pairs)
+            and (citation_recall == 1.0)
+        )
+        if not cited_pairs and not has_invalid_refs:
+            citation_notes.append("No supporting citations included in answer")
+        elif missing_expected:
+            citation_notes.append(
+                f"Incomplete citation coverage (recall={citation_recall:.2f}: "
+                f"missing {missing_expected})"
+            )
     elif case.expect_insufficient:
-        # Honest refusal shouldn't fabricate citations; citing retrieved doc is only valid if refusing
-        citation_valid = len(result.invalid_citations) == 0
+        if not has_invalid_refs and not cited_pairs:
+            citation_precision = 1.0
+            citation_recall = 1.0
+            citation_valid = True
+        else:
+            citation_precision = 0.0
+            citation_recall = 0.0
+            citation_valid = False
+            if cited_pairs:
+                citation_notes.append(
+                    f"Unexpected citations on insufficient-evidence response ({sorted(cited_pairs)})"
+                )
     else:
-        cited_pairs = {
-            (source_by_num[n].filename, source_by_num[n].page_number)
-            for n in result.cited_source_numbers
-            if n in source_by_num
-        }
-        # Expect at least one valid citation referencing an expected supporting source
-        citation_valid = bool(cited_pairs) and any(pair in expected_pairs for pair in cited_pairs)
+        citation_precision = 1.0 if (cited_pairs and not has_invalid_refs) else 0.0
+        citation_recall = citation_precision
+        citation_valid = bool(cited_pairs) and not has_invalid_refs
 
     answer_lower = result.answer.lower()
     context_lower = " ".join(src.text.lower() for src in result.sources)
@@ -296,9 +493,8 @@ def _evaluate_case(case: RAGEvalCase, result: RAGResult, latency_ms: float) -> R
             f"Missing expected source(s) {list(expected_pairs)} in retrieved {sorted(retrieved_pairs)}"
         )
     if not citation_valid:
-        notes_parts.append(
-            f"Citation check failed (cited={cited_sources}, invalid={result.invalid_citations})"
-        )
+        detail = "; ".join(citation_notes) if citation_notes else f"cited={cited_sources}"
+        notes_parts.append(f"Citation check failed: {detail}")
     if not grounded_pass:
         notes_parts.append(
             f"Grounding check failed (insufficient={result.insufficient_context})"
@@ -316,6 +512,8 @@ def _evaluate_case(case: RAGEvalCase, result: RAGResult, latency_ms: float) -> R
         retrieval_hit=retrieval_hit,
         generated_answer=result.answer,
         cited_sources=cited_sources,
+        citation_precision=round(citation_precision, 4),
+        citation_recall=round(citation_recall, 4),
         citation_valid=citation_valid,
         insufficient_context=result.insufficient_context,
         grounded_pass=grounded_pass,
@@ -459,6 +657,8 @@ def run_rag_evaluation(
                         retrieval_hit=False,
                         generated_answer="",
                         cited_sources=[],
+                        citation_precision=0.0,
+                        citation_recall=0.0,
                         citation_valid=False,
                         insufficient_context=False,
                         grounded_pass=False,
@@ -483,6 +683,16 @@ def run_rag_evaluation(
     citation_rate = (
         sum(1 for r in case_results if r.citation_valid) / total if total else 0.0
     )
+    avg_precision = (
+        sum(r.citation_precision for r in answerable) / len(answerable)
+        if answerable
+        else 1.0
+    )
+    avg_recall = (
+        sum(r.citation_recall for r in answerable) / len(answerable)
+        if answerable
+        else 1.0
+    )
     insuff_rate = (
         sum(1 for r in insufficient_cases if r.grounded_pass) / len(insufficient_cases)
         if insufficient_cases
@@ -500,6 +710,8 @@ def run_rag_evaluation(
         failed_cases=total - passed_count,
         retrieval_hit_rate=round(retrieval_rate * 100.0, 1),
         citation_validity_rate=round(citation_rate * 100.0, 1),
+        citation_precision_rate=round(avg_precision * 100.0, 1),
+        citation_recall_rate=round(avg_recall * 100.0, 1),
         insufficient_handling_rate=round(insuff_rate * 100.0, 1),
         average_latency_ms=round(avg_latency, 2),
         case_results=case_results,
@@ -522,12 +734,13 @@ def render_markdown_report(report: RAGEvaluationReport) -> str:
         f"- **Corpus ingestion time (PDF extraction + chunking + embedding + ChromaDB):** `{report.ingestion_ms} ms`",
         f"- **Cases evaluated:** `{report.total_cases}` (`{report.passed_cases}` passed, `{report.failed_cases}` failed)",
         f"- **Answerable-source retrieval recall:** `{report.retrieval_hit_rate}%`",
-        f"- **Citation validity rate:** `{report.citation_validity_rate}%`",
+        f"- **Citation validity rate (strict full coverage):** `{report.citation_validity_rate}%`",
+        f"- **Answerable citation precision / recall:** `{report.citation_precision_rate}%` / `{report.citation_recall_rate}%`",
         f"- **Insufficient/unrelated refusal accuracy:** `{report.insufficient_handling_rate}%`",
         f"- **Average query latency:** `{report.average_latency_ms} ms`",
         "",
-        "| Test Case | Category | Expected Answer / Source | Retrieved Source(s) | Generated Answer | Latency (ms) | Result | Notes / Errors |",
-        "|---|---|---|---|---|---:|---|---|",
+        "| Test Case | Category | Expected Answer / Source | Retrieved Source(s) | Citation P / R | Generated Answer | Latency (ms) | Result | Notes / Errors |",
+        "|---|---|---|---|---|---|---:|---|---|",
     ]
     for item in report.case_results:
         exp_src = (
@@ -543,11 +756,12 @@ def render_markdown_report(report: RAGEvaluationReport) -> str:
             )
         else:
             ret_col = "None"
+        cit_pr_col = f"{item.citation_precision:.2f} / {item.citation_recall:.2f}"
         ans_col = _escape_md(item.generated_answer or item.error or "(empty)", 130)
         status_col = "PASS" if item.passed else "FAIL"
         notes_col = _escape_md(item.error or item.notes, 110)
         lines.append(
-            f"| `{item.case_id}` | `{item.category}` | {expected_col} | {ret_col} | {ans_col} | {item.latency_ms} | **{status_col}** | {notes_col} |"
+            f"| `{item.case_id}` | `{item.category}` | {expected_col} | {ret_col} | {cit_pr_col} | {ans_col} | {item.latency_ms} | **{status_col}** | {notes_col} |"
         )
     return "\n".join(lines)
 

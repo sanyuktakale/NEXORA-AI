@@ -102,14 +102,17 @@ class RAGResult:
     citation_warning: str = ""
 
 
-_SOURCE_CITATION_RE = re.compile(r"\[Source\s+(\d+)\]", flags=re.IGNORECASE)
+_SOURCE_CITATION_RE = re.compile(
+    r"\[Source[ \t]+(\d+)(?:[ \t]*\]|[ \t]*\|[ \t]*[^\]\r\n\s][^\]\r\n]*\])",
+    flags=re.IGNORECASE,
+)
 
 
 def _verify_answer_citations(
     answer_text: str,
     sources: list[RAGSource],
 ) -> tuple[str, list[RAGSource], list[int], list[int], str]:
-    """Ensure answer `[Source N]` citations match actual retrieved chunks only."""
+    """Validate answer source numbers against retrieved chunks without trusting LLM metadata."""
     max_source = len(sources)
     valid_nums: list[int] = []
     invalid_nums: list[int] = []
