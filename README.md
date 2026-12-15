@@ -110,9 +110,19 @@ NEXORA-AI/
 │   ├── semantic_search_service.py
 │   ├── speech_service.py
 │   └── workspace_service.py
+├── docs/                     # Evaluation and technical cycle reports
+│   └── cycle-16-rag-evaluation-report.md
+├── evaluation/               # Cycle 16 RAG evaluation dataset and evaluator harness
+│   ├── __init__.py
+│   ├── rag_eval_dataset.py
+│   └── rag_evaluator.py
 ├── tests/                    # Automated pytest unit, integration, unittest, and AppTest suite
 │   ├── __init__.py
 │   ├── conftest.py
+│   ├── integration/          # End-to-end workflow integration, RAG eval, & opt-in live tests
+│   │   ├── test_live_services.py
+│   │   ├── test_rag_evaluation.py
+│   │   └── test_workflow_integration.py
 │   ├── unit/                 # Modular pytest unit tests (tmp_path & mocks, no paid APIs)
 │   │   ├── test_agent_service_unit.py
 │   │   ├── test_auth_access_control_unit.py
@@ -368,7 +378,7 @@ Every private workspace view (`Home`, `AI Chat`, `My Documents`, `Notes`, `Ask M
 - **`quota or rate limit exceeded` (HTTP 429):** Free-tier rate limits apply; wait a short time before sending another prompt or check your quota in Google AI Studio.
 - **`model not found` (HTTP 404):** Set `GEMINI_MODEL=` in `.env` to a `generateContent`-supported model available to your account.
 
-### 7. Run Automated Tests (Cycle 15 `pytest` Suite)
+### 7. Run Automated Tests & RAG Evaluation (Cycles 15–16)
 
 With `(.venv)` active, install all project and test dependencies first:
 
@@ -376,16 +386,19 @@ With `(.venv)` active, install all project and test dependencies first:
 python -m pip install -r requirements.txt
 ```
 
-Then run compilation checks and the automated tests:
+Then run compilation checks, unit/integration suites, and the Cycle 16 RAG evaluation:
 
 ```bash
 # Syntax compilation check
-python -m compileall -q app.py config components database services utils tests
+python -m compileall -q app.py config components database services utils evaluation tests
 
 # Run only the fast, isolated modular pytest unit suite (tests/unit/, no paid APIs)
 python -m pytest tests/unit -m unit -v
 
-# Run the complete pytest suite (modular unit tests + legacy unittest/AppTest suites; live integration tests skipped by default)
+# Run Cycle 16 offline end-to-end workflow integration & RAG evaluation suites (mocked Gemini)
+python -m pytest -m workflow -v
+
+# Run the complete pytest suite (unit + workflow integration + legacy unittest/AppTest; live tests skipped)
 python -m pytest -v
 
 # Inspect / run live external API integration tests (requires NEXORA_RUN_LIVE_TESTS=1 and real credentials; skipped otherwise)
@@ -393,13 +406,18 @@ python -m pytest -m integration -v
 
 # Run the legacy unittest/AppTest suite directly
 python -m unittest discover -s tests -v
+
+# Run the Cycle 16 RAG evaluation harness (mocked offline vs opt-in live Gemini)
+python -m evaluation.rag_evaluator --mode mocked
+NEXORA_RUN_LIVE_TESTS=1 python -m evaluation.rag_evaluator --mode live
 ```
 
-> **Test Suite Notes (`pytest` vs `unittest` vs Integration):**
+> **Test Suite Notes (`pytest` vs `unittest` vs Evaluation):**
 > - **Modular unit tests (`pytest tests/unit -m unit -v`):** Use isolated `tmp_path` directories, temporary SQLite/ChromaDB databases, synthetic audio/PDFs, and mocked Gemini/Gnani/embedding doubles. They run offline without paid API calls and **do not prove live external API availability**.
-> - **Full `pytest` suite (`pytest -v`):** Runs both the modular unit tests in `tests/unit/` and the existing `unittest`/`AppTest` suites in `tests/test_*.py`, while skipping `tests/integration/test_live_services.py` unless `NEXORA_RUN_LIVE_TESTS=1`.
-> - **Legacy `unittest` runner (`python -m unittest discover -s tests -v`):** Runs only the legacy `tests/test_*.py` `unittest.TestCase` modules and does **not** run `pytest`-fixture unit modules under `tests/unit/` or replace the full `pytest` suite.
-> - **Opt-in live integration tests (`NEXORA_RUN_LIVE_TESTS=1 python -m pytest -m integration -v`):** Actually call live Gemini (`GEMINI_API_KEY`) and Gnani (`GNANI_API_KEY`) endpoints; skipped automatically during normal automated runs.
+> - **Cycle 16 workflow & RAG evaluation (`pytest -m workflow -v`):** Exercises multi-layer workflows (auth, workspace, SQLite, PDF extraction, chunking, `all-MiniLM-L6-v2` embeddings, ChromaDB, semantic search, RAG, productivity tools, AI agent, two-user isolation, and `AppTest` UI) using isolated `tmp_path` storage and mocked Gemini.
+> - **Full `pytest` suite (`pytest -v`):** Runs modular unit tests (`tests/unit/`), Cycle 16 workflow/evaluation suites (`tests/integration/`), and existing `unittest`/`AppTest` suites (`tests/test_*.py`), while skipping live API tests (`tests/integration/test_live_services.py`) unless `NEXORA_RUN_LIVE_TESTS=1`.
+> - **Legacy `unittest` runner (`python -m unittest discover -s tests -v`):** Runs only the legacy `tests/test_*.py` `unittest.TestCase` modules and does **not** run `pytest`-fixture modules under `tests/unit/` or `tests/integration/`.
+> - **Opt-in live integration & live RAG evaluation:** Actually call live Gemini (`GEMINI_API_KEY`) and/or Gnani (`GNANI_API_KEY`) endpoints; skipped automatically during normal automated runs. See [docs/cycle-16-rag-evaluation-report.md](docs/cycle-16-rag-evaluation-report.md) for measured mocked vs. live RAG results.
 
 ## Contributing
 
