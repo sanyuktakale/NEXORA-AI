@@ -66,6 +66,7 @@ class TestSettings(unittest.TestCase):
                 "CHUNK_SIZE",
                 "CHUNK_OVERLAP",
                 "RAG_TOP_K",
+                "SEARCH_TOP_K",
             }
         }
         with patch.dict(os.environ, clean_env, clear=True):
@@ -78,6 +79,7 @@ class TestSettings(unittest.TestCase):
         self.assertEqual(settings.chunk_size, 800)
         self.assertEqual(settings.chunk_overlap, 150)
         self.assertEqual(settings.rag_top_k, 5)
+        self.assertEqual(settings.search_top_k, 5)
         self.assertEqual(settings.data_dir, PROJECT_ROOT / "data")
         self.assertEqual(settings.assets_dir, PROJECT_ROOT / "assets")
         self.assertFalse(settings.has_gemini_key)

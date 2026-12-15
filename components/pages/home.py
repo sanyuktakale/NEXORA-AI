@@ -25,10 +25,11 @@ def render_home_page(status: WorkspaceStatus) -> None:
         st.markdown("### Welcome to NEXORA AI")
         st.write(
             "Organize your documents, capture personal notes, chat with Gemini, "
-            "and ask document-grounded questions inside your local knowledge workspace. "
-            "SQLite persistence, Notes CRUD, PDF/TXT uploads, PDF extraction, "
-            "ChromaDB vector indexing, and RAG Q&A are active; OCR and Gnani voice "
-            "features will be connected in upcoming cycles."
+            "run standalone semantic search, and ask document-grounded RAG questions "
+            "inside your local knowledge workspace. SQLite persistence, Notes CRUD, "
+            "PDF/TXT uploads, PDF extraction, ChromaDB vector indexing, Semantic Search, "
+            "and RAG Q&A with verified citations are active; OCR and Gnani voice "
+            "features remain scheduled for upcoming cycles."
         )
         workspace_id_label = (
             str(status.workspace_id) if status.workspace_id is not None else "Pending"
@@ -105,8 +106,8 @@ def render_home_page(status: WorkspaceStatus) -> None:
         ),
         (
             "Ask My Documents",
-            "Ask questions grounded in your indexed knowledge base with sources.",
-            "Active: ChromaDB + Gemini RAG (`services/rag_service.py`)",
+            "Run semantic similarity search and ask grounded RAG questions with citations.",
+            "Active: Semantic Search + RAG (`services/semantic_search_service.py`, `services/rag_service.py`)",
         ),
         (
             "Voice Assistant",

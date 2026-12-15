@@ -9,10 +9,15 @@ from components.layout import (
     render_page_intro,
     render_summary_card,
 )
+from components.pages.semantic_search import (
+    render_semantic_search_panel,
+    render_source_document_actions,
+)
 from config.settings import get_settings
 from database.sqlite_manager import DatabaseError, SQLiteManager
 from database.vector_store import VectorStoreManager
 from services.ai_service import AIService, AIServiceError
+from services.document_service import DocumentService
 from services.embedding_service import EmbeddingService
 from services.rag_service import (
     MAX_RAG_QUESTION_CHARS,
@@ -20,6 +25,10 @@ from services.rag_service import (
     RAGError,
     RAGResult,
     RAGService,
+)
+from services.semantic_search_service import (
+    RELEVANCE_SCORE_EXPLANATION,
+    SemanticSearchService,
 )
 from services.workspace_service import WorkspaceStatus
 
@@ -85,16 +94,43 @@ def _get_rag_service(provided: RAGService | None) -> RAGService:
     )
 
 
+def _get_document_service(provided: DocumentService | None) -> DocumentService:
+    """Return the injected `DocumentService` or construct one from settings."""
+    if provided is not None:
+        return provided
+    settings = get_settings()
+    return DocumentService(
+        SQLiteManager(settings.sqlite_db_path),
+        settings.data_dir / "documents",
+        vector_store=VectorStoreManager(settings.chroma_db_path),
+    )
+
+
+def _get_search_service(provided: SemanticSearchService | None) -> SemanticSearchService:
+    """Return the injected `SemanticSearchService` or build one from current settings."""
+    if provided is not None:
+        return provided
+    settings = get_settings()
+    return SemanticSearchService(
+        SQLiteManager(settings.sqlite_db_path),
+        VectorStoreManager(settings.chroma_db_path),
+        EmbeddingService(model_name=settings.embedding_model),
+        default_top_k=settings.search_top_k,
+    )
+
+
 def render_ask_documents_page(
     status: WorkspaceStatus,
     rag_service: RAGService | None = None,
+    search_service: SemanticSearchService | None = None,
+    document_service: DocumentService | None = None,
 ) -> None:
-    """Render the Ask My Documents RAG Q&A view with source attribution."""
+    """Render Semantic Search and RAG Document Q&A workspace tabs cleanly separated."""
     render_page_intro(
         title="Ask My Documents",
         description=(
-            "Ask questions grounded in your indexed ChromaDB document chunks, "
-            "with separate source citations (filename, page, chunk) powered by Gemini."
+            "Search your indexed ChromaDB document passages semantically without calling an LLM, "
+            "or ask document-grounded questions powered by Gemini with verified source citations."
         ),
     )
 
@@ -103,7 +139,30 @@ def render_ask_documents_page(
         return
 
     workspace_id = status.workspace_id
+    doc_service = _get_document_service(document_service)
+    active_search_service = _get_search_service(search_service)
     service = _get_rag_service(rag_service)
+
+    search_tab, rag_tab = st.tabs(
+        ["Semantic Search", "Ask My Documents (RAG Q&A)"]
+    )
+    with search_tab:
+        render_semantic_search_panel(
+            status,
+            search_service=active_search_service,
+            document_service=doc_service,
+        )
+
+    with rag_tab:
+        _render_rag_qa_section(workspace_id, service, doc_service)
+
+
+def _render_rag_qa_section(
+    workspace_id: int,
+    service: RAGService,
+    doc_service: DocumentService,
+) -> None:
+    """Render the Gemini-powered grounded RAG Q&A workflow with verified citations."""
 
     try:
         indexed_docs = service.list_indexed_documents(workspace_id)
@@ -238,23 +297,38 @@ def render_ask_documents_page(
                 f"{last_result.retrieved_count} chunk(s) | Context: "
                 f"{last_result.context_char_count:,} chars | Model: `{last_result.model}`"
             )
+            if last_result.citation_warning:
+                st.warning(last_result.citation_warning)
             if last_result.insufficient_context:
                 st.warning(last_result.answer)
             else:
                 st.markdown(last_result.answer)
 
-        st.markdown(f"#### Retrieved Sources ({len(last_result.sources)})")
+        st.markdown(f"#### Retrieved Sources & Verified Citations ({len(last_result.sources)})")
         if not last_result.sources:
             st.info("No source passages were retrieved for this query.")
         else:
+            st.caption(RELEVANCE_SCORE_EXPLANATION)
             for src in last_result.sources:
-                with st.expander(
-                    f"[Source {src.source_number}] {src.filename} — Page {src.page_number}, "
-                    f"Chunk #{src.chunk_index} (similarity: {src.similarity_score:.3f})"
-                ):
+                cited_tag = " [Cited in Answer]" if src.cited_in_answer else " [Retrieved Context]"
+                header = (
+                    f"{src.citation_label or f'[Source {src.source_number}] {src.filename} — Page {src.page_number}, Chunk #{src.chunk_index}'}"
+                    f"{cited_tag} (cosine similarity: {src.similarity_score:.3f})"
+                )
+                with st.expander(header):
                     st.caption(
                         f"Chunk ID: `{src.chunk_id}` | Doc ID: `{src.document_uid}` "
                         f"(record #{src.document_id}) | Page: {src.page_number} | "
-                        f"Model: `{src.embedding_model}`"
+                        f"Model: `{src.embedding_model}` | Verified chunk: `{src.verified_chunk}`"
                     )
+                    st.write(src.snippet)
                     st.text(src.text)
+                    render_source_document_actions(
+                        doc_service,
+                        workspace_id=workspace_id,
+                        document_id=src.document_id,
+                        document_uid=src.document_uid,
+                        filename=src.filename,
+                        page_number=src.page_number,
+                        key_prefix=f"rag_src_{src.source_number}_{src.chunk_id}",
+                    )

@@ -52,11 +52,12 @@ def render_summary_card(
 def render_overview() -> None:
     """Render a concise summary of the layered NEXORA AI architecture."""
     st.info(
-        "Cycle 1–9 foundation active: Python environment, modular architecture, "
+        "Cycle 1–10 foundation active: Python environment, modular architecture, "
         "Streamlit dashboard navigation, SQLite persistence, Notes & Document "
         "management, Gemini AI Chat, PDF text extraction, local Sentence "
-        "Transformer + ChromaDB vector indexing, and grounded Ask My Documents RAG Q&A "
-        "are running. OCR and Gnani voice features remain scheduled for upcoming cycles."
+        "Transformer + ChromaDB vector indexing, standalone Semantic Search, and "
+        "grounded Ask My Documents RAG Q&A with verified citations are running. "
+        "OCR and Gnani voice features remain scheduled for upcoming cycles."
     )
 
     col1, col2, col3 = st.columns(3)
@@ -108,7 +109,7 @@ def render_architecture_overview() -> None:
 | SQLite | `database/sqlite_manager.py` | Active (Cycle 4–7) |
 | ChromaDB | `database/vector_store.py` | Active Vector Storage & Similarity Query (Cycle 8–9) |
 | Gemini LLM | `services/ai_service.py` | Active (Cycle 6 & Cycle 9 RAG) |
-| RAG Pipeline | `services/rag_service.py` | Active (Cycle 9; `KnowledgeService` placeholder kept) |
+| RAG & Search | `services/rag_service.py`, `services/semantic_search_service.py` | Active (Cycle 9–10; `KnowledgeService` placeholder kept) |
 | Gnani Voice | `services/speech_service.py` | Placeholder |
         """
     )
