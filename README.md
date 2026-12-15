@@ -4,7 +4,7 @@
 
 NEXORA AI is a beginner-friendly Python and Streamlit project designed to become a personal knowledge workspace where you can organize notes and documents and query them using AI in future cycles.
 
-> **Current status (Cycle 11):** Streamlit dashboard, 7-section sidebar navigation, persistent local SQLite storage (`data/nexora.db`), Notes CRUD, safe PDF/TXT document uploads (`data/documents/`), page-by-page PDF text extraction (`pypdf`), overlapping text chunking, local `sentence-transformers` embeddings (`all-MiniLM-L6-v2`), persistent ChromaDB vector storage (`chroma_db/`), standalone **Semantic Search** (`services/semantic_search_service.py`), document-grounded **Ask My Documents** RAG Q&A (`services/rag_service.py`) with verified chunk citations, general Gemini **AI Chat** (`google-genai`), and **Voice Assistant** powered by Gnani Prisma STT (`services/speech_service.py`) with transcription review/editing and AI Chat or RAG dispatch are active. OCR and extra AI Tools remain scheduled for future cycles.
+> **Current status (Cycle 12):** Streamlit dashboard, 7-section sidebar navigation, persistent local SQLite storage (`data/nexora.db`), Notes CRUD, safe PDF/TXT document uploads (`data/documents/`), page-by-page PDF text extraction (`pypdf`), overlapping text chunking, local `sentence-transformers` embeddings (`all-MiniLM-L6-v2`), persistent ChromaDB vector storage (`chroma_db/`), standalone **Semantic Search** (`services/semantic_search_service.py`), document-grounded **Ask My Documents** RAG Q&A (`services/rag_service.py`) with verified chunk citations, general Gemini **AI Chat** (`google-genai`), **Voice Assistant** powered by Gnani Prisma STT (`services/speech_service.py`), and **AI Productivity Tools** (`services/ai_tools_service.py`) are active. OCR for scanned PDFs remains scheduled for future cycles.
 
 ## Purpose
 
@@ -21,7 +21,8 @@ The goal of NEXORA AI is to build a clean, modular personal knowledge assistant 
 9. Add the Retrieval-Augmented Generation pipeline (`RAGService`) connecting query embeddings, ChromaDB top-k similarity retrieval, and grounded Gemini answers with separate source citations in **Ask My Documents** (Cycle 9).
 10. Add standalone **Semantic Search** (`SemanticSearchService`) over indexed ChromaDB chunks, verified RAG citation checks, relevance score explanations, and original document/page inspection (Cycle 10).
 11. Integrate **Voice Assistant** via Gnani Prisma REST STT (`SpeechService`) with audio validation, editable transcription review, Gemini Chat / RAG routing, and text-input fallback (Cycle 11).
-12. Gradually add OCR and specialized AI tools in later cycles.
+12. Add the **AI Productivity Tools** suite (`AIToolsService`) reusing the shared Gemini `AIService` client for Text Summarizer, Email Generator, Grammar & Writing Improver, Action-Item Extractor, Meeting Notes Generator, and Content Rewriter (Cycle 12).
+13. Gradually add OCR for scanned PDFs in a later cycle.
 
 ## Planned Features (Future Cycles)
 
@@ -29,14 +30,14 @@ These features are planned for upcoming development cycles and are **not** activ
 
 - Personal document and note ingestion (OCR for scanned PDFs pending)
 - Multi-format note indexing into ChromaDB and hybrid search enhancements
-- Specialized AI Tools workspace utilities
 
 ## Tech Stack
 
-**Active in Cycle 1–11:**
+**Active in Cycle 1–12:**
 - **Language:** Python 3.11+ (Python 3.12 recommended)
 - **UI Framework:** Streamlit (`streamlit>=1.40.0,<2.0.0`)
 - **AI / LLM:** Google GenAI Python SDK (`google-genai>=1.0.0,<2.0.0`) using Gemini (`gemini-2.5-flash` default)
+- **AI Productivity Tools:** Pure-Python `AIToolsService` (`services/ai_tools_service.py`) reusing `AIService` with per-tool templates, validation, editable drafts, and copy-ready blocks
 - **PDF Processing:** PyPDF (`pypdf>=5.0.0,<7.0.0`) for page-by-page text extraction (text PDFs only; OCR is not supported yet)
 - **Embeddings:** Sentence Transformers (`sentence-transformers>=3.0.0,<7.0.0`) using `all-MiniLM-L6-v2` (384-dimensional normalized vectors)
 - **Vector Storage & Retrieval:** ChromaDB (`chromadb>=1.0.0,<2.0.0`) persistent local storage (`chroma_db/`, collection `nexora_documents`, cosine similarity retrieval)
@@ -49,7 +50,6 @@ These features are planned for upcoming development cycles and are **not** activ
 
 **Planned for Future Cycles:**
 - **OCR & Extended Ingestion:** Scanned PDF OCR support and note indexing
-- **AI Tools:** Additional workspace study/summarization tools
 
 ## Repository Structure
 
@@ -88,6 +88,7 @@ NEXORA-AI/
 ├── services/                 # Pure-Python business logic & future AI/RAG/speech placeholders
 │   ├── __init__.py
 │   ├── ai_service.py
+│   ├── ai_tools_service.py
 │   ├── chunking_service.py
 │   ├── document_service.py
 │   ├── embedding_service.py
@@ -103,6 +104,7 @@ NEXORA-AI/
 ├── tests/                    # Automated unit, database, AI chat, PDF, vector, RAG, search, voice, and AppTest suite
 │   ├── __init__.py
 │   ├── test_ai_chat.py
+│   ├── test_ai_tools.py
 │   ├── test_architecture.py
 │   ├── test_config.py
 │   ├── test_database.py
@@ -117,14 +119,14 @@ NEXORA-AI/
     └── helpers.py
 ```
 
-## Architecture Overview (Cycle 2–11)
+## Architecture Overview (Cycle 2–12)
 
 NEXORA AI follows a layered, circular-import-free architecture so UI code remains separate from business logic and future storage/AI integrations:
 
-- **`app.py`**: Thin Streamlit entry point that loads settings, initializes `WorkspaceService`, `AIService`, `NotesService`, `DocumentService`, `PDFProcessingService`, `VectorIndexingService`, `RAGService`, `SemanticSearchService`, and `SpeechService`, renders the sidebar/header, handles startup/rendering errors safely, and dispatches to the active page view.
+- **`app.py`**: Thin Streamlit entry point that loads settings, initializes `WorkspaceService`, `AIService`, `AIToolsService`, `NotesService`, `DocumentService`, `PDFProcessingService`, `VectorIndexingService`, `RAGService`, `SemanticSearchService`, and `SpeechService`, renders the sidebar/header, handles startup/rendering errors safely, and dispatches to the active page view.
 - **`config/`**: Loads `.env` safely via `python-dotenv` into an immutable `Settings` dataclass (`get_settings()`), applying safe defaults (including `EMBEDDING_MODEL`, `CHUNK_SIZE`, `CHUNK_OVERLAP`, `RAG_TOP_K`, `SEARCH_TOP_K`, `GNANI_MODEL`, `GNANI_LANGUAGE`, and `GNANI_TIMEOUT_SECONDS`) and masking API keys in summaries/logs.
 - **`components/`**: Pure Streamlit presentation modules (`navigation.py`, `layout.py`, and `components/pages/*`) managing branded sidebar navigation, session-state routing, and dedicated views for `Home`, `AI Chat`, `My Documents`, `Notes`, `Ask My Documents` (separated **Semantic Search** and **RAG Q&A** tabs), `Voice Assistant`, and `AI Tools`.
-- **`services/`**: UI-agnostic Python modules (`WorkspaceService`, `AIService`, `NotesService`, `DocumentService`, `PDFProcessingService`, `TextChunker`, `EmbeddingService`, `VectorIndexingService`, `SemanticSearchService`, `RAGService`, `SpeechService`, `retrieval_helpers`, plus placeholder `KnowledgeService`). Service modules must not import `streamlit`.
+- **`services/`**: UI-agnostic Python modules (`WorkspaceService`, `AIService`, `AIToolsService`, `NotesService`, `DocumentService`, `PDFProcessingService`, `TextChunker`, `EmbeddingService`, `VectorIndexingService`, `SemanticSearchService`, `RAGService`, `SpeechService`, `retrieval_helpers`, plus placeholder `KnowledgeService`). Service modules must not import `streamlit`.
 - **`database/`**: `SQLiteManager` (`database/sqlite_manager.py`) manages local SQLite connections (`sqlite3`), schema initialization, workspace persistence, parameterized Notes & Document metadata CRUD, `document_pages` text storage, and indexing metadata; `VectorStoreManager` (`database/vector_store.py`) manages persistent local ChromaDB collections (`nexora_documents`) for storing, listing, counting, querying (`query_similar_chunks()`), and deleting chunk embeddings.
 - **`utils/`**: Standard-library helpers (`helpers.py`) shared across layers without introducing circular dependencies.
 - **`tests/`**: Automated tests verifying configuration loading, SQLite persistence, import isolation, placeholder interfaces, and Streamlit app rendering (`AppTest`).
@@ -308,6 +310,15 @@ Open **Voice Assistant** from the sidebar to transcribe voice recordings or uplo
 - **Supported formats & limits:** `WAV`, `MP3`, `OGG`, `FLAC`, `AAC`, and `M4A`, up to **10 MB** and **30 seconds** per synchronous `/stt/v3` request.
 - **Supported languages:** `indic-auto` (auto-detect on `prisma-v3.0`), `en-IN`, `hi-IN`, `mr-IN`, `bn-IN`, `gu-IN`, `pa-IN`, `kn-IN`, `te-IN`, `ta-IN`, and `ml-IN`.
 - **Fallback & limitations:** A manual text-input fallback is always available even if `GNANI_API_KEY` is missing or Gnani is unreachable. Self-serve Gnani accounts enforce `1` request/sec rate limits and credit quotas; continuous background listening and wake-word detection are not supported.
+
+#### AI Productivity Tools (Cycle 12)
+
+Open **AI Tools** from the sidebar to run single-turn Gemini utilities without leaving NEXORA:
+
+- **Tools included:** **Text Summarizer**, **Email Generator**, **Grammar & Writing Improver**, **Action-Item Extractor**, **Meeting Notes Generator**, and **Content Rewriter**.
+- **Architecture:** `AIToolsService` (`services/ai_tools_service.py`) keeps all prompt templates, per-tool system instructions, validation rules, and honesty guardrails outside Streamlit UI code (`components/pages/ai_tools.py`) and reuses the shared `AIService` client (`generate_with_instruction`).
+- **Validation & editing workflow:** Rejects empty or oversized input (`12,000` character cap), clears stale results before new runs, renders generated output alongside an interactive **Edit Result Before Using** text area, provides a live copy-ready code block + `.md` download, and warns that generated outputs are unverified drafts rather than externally verified facts.
+- **Scope:** Single-turn productivity helpers only — no autonomous agent loops or external email/API dispatching.
 
 #### Gemini API Troubleshooting
 
