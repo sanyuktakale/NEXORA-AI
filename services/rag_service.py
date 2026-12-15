@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field, replace
+import re
 from typing import Final
 
 from database.sqlite_manager import DocumentRecord, SQLiteManager
@@ -13,6 +14,10 @@ from services.ai_service import (
     AIServiceError,
 )
 from services.embedding_service import EmbeddingError, EmbeddingService
+from services.retrieval_helpers import (
+    make_focused_excerpt,
+    resolve_document_scope,
+)
 from utils.helpers import get_logger
 
 LOGGER = get_logger("nexora.services.rag")
@@ -69,6 +74,10 @@ class RAGSource:
     text: str
     char_count: int
     embedding_model: str
+    citation_label: str = ""
+    cited_in_answer: bool = False
+    verified_chunk: bool = True
+    file_path: str = ""
 
 
 @dataclass(frozen=True)
@@ -88,13 +97,53 @@ class RAGResult:
     model: str
     has_context: bool
     insufficient_context: bool
+    cited_source_numbers: list[int] = field(default_factory=list)
+    invalid_citations: list[int] = field(default_factory=list)
+    citation_warning: str = ""
 
 
-def _make_snippet(text: str, limit: int = 240) -> str:
-    compact = " ".join(text.split())
-    if len(compact) <= limit:
-        return compact
-    return compact[: limit - 3].rstrip() + "..."
+_SOURCE_CITATION_RE = re.compile(r"\[Source\s+(\d+)\]", flags=re.IGNORECASE)
+
+
+def _verify_answer_citations(
+    answer_text: str,
+    sources: list[RAGSource],
+) -> tuple[str, list[RAGSource], list[int], list[int], str]:
+    """Ensure answer `[Source N]` citations match actual retrieved chunks only."""
+    max_source = len(sources)
+    valid_nums: list[int] = []
+    invalid_nums: list[int] = []
+
+    for match in _SOURCE_CITATION_RE.finditer(answer_text):
+        num = int(match.group(1))
+        if 1 <= num <= max_source:
+            if num not in valid_nums:
+                valid_nums.append(num)
+        elif num not in invalid_nums:
+            invalid_nums.append(num)
+
+    cleaned_answer = answer_text
+    warning = ""
+    if invalid_nums:
+        def _replace_invalid(m: re.Match[str]) -> str:
+            idx = int(m.group(1))
+            if 1 <= idx <= max_source:
+                return m.group(0)
+            return "[unverified source removed]"
+
+        cleaned_answer = _SOURCE_CITATION_RE.sub(_replace_invalid, answer_text).strip()
+        removed_labels = ", ".join(f"[Source {num}]" for num in invalid_nums)
+        warning = (
+            f"Removed unverified citation reference(s) ({removed_labels}) that did not "
+            "correspond to any retrieved ChromaDB chunk."
+        )
+
+    valid_set = set(valid_nums)
+    updated_sources = [
+        replace(src, cited_in_answer=(src.source_number in valid_set))
+        for src in sources
+    ]
+    return cleaned_answer, updated_sources, valid_nums, invalid_nums, warning
 
 
 def _looks_insufficient(answer_text: str) -> bool:
@@ -185,93 +234,18 @@ class RAGService:
             return 0
         return self._vector_store.count_workspace_vectors(workspace_id)
 
-    def _resolve_scope(
-        self,
-        workspace_id: int,
-        document_id: int | None,
-        document_ids: Sequence[int] | None,
-    ) -> tuple[str, str, list[int], list[str], str | None]:
-        """Validate scope and determine target document UIDs without overstating coverage."""
-        requested_ids: list[int] = []
-        if document_id is not None:
-            requested_ids.append(document_id)
-        if document_ids is not None:
-            requested_ids.extend(document_ids)
-
-        unique_ids: list[int] = []
-        for raw_id in requested_ids:
-            if not isinstance(raw_id, int) or raw_id <= 0:
-                raise RAGValidationError("Selected document IDs must be positive integers.")
-            if raw_id not in unique_ids:
-                unique_ids.append(raw_id)
-
-        if not unique_ids:
-            try:
-                workspace_vectors = self._vector_store.count_workspace_vectors(workspace_id)
-            except VectorStoreError as exc:
-                raise RAGRetrievalError(
-                    f"Unable to inspect ChromaDB vector storage: {exc}"
-                ) from exc
-            scope_label = "All indexed documents in active workspace"
-            if workspace_vectors == 0:
-                return (
-                    "workspace",
-                    scope_label,
-                    [],
-                    [],
-                    "No indexed document vectors exist in this workspace yet. "
-                    "Upload, process, and index a PDF in My Documents first.",
-                )
-            return ("workspace", scope_label, [], [], None)
-
-        selected_docs: list[DocumentRecord] = []
-        for doc_id in unique_ids:
-            doc = self._sqlite_manager.get_document_by_id(workspace_id, doc_id)
-            if doc is None:
-                raise RAGValidationError(
-                    "One or more selected documents were not found in the active workspace."
-                )
-            selected_docs.append(doc)
-
-        filenames = ", ".join(doc.filename for doc in selected_docs)
-        scope_label = (
-            f"Restricted to selected document: {selected_docs[0].filename}"
-            if len(selected_docs) == 1
-            else f"Restricted to {len(selected_docs)} selected documents: {filenames}"
-        )
-        indexed_docs = [
-            doc
-            for doc in selected_docs
-            if doc.vector_status in {"indexed", "stale"} and doc.vector_chunk_count > 0
-        ]
-        if not indexed_docs:
-            return (
-                "document",
-                scope_label,
-                [doc.id for doc in selected_docs],
-                [doc.document_uid for doc in selected_docs],
-                (
-                    f"No indexed vectors were found for the selected scope ({filenames}). "
-                    "Process and index the selected document(s) in My Documents first."
-                ),
-            )
-
-        return (
-            "document",
-            scope_label,
-            [doc.id for doc in selected_docs],
-            [doc.document_uid for doc in indexed_docs],
-            None,
-        )
-
     def _build_context_and_sources(
         self,
         retrieved: Sequence[RetrievedChunk],
+        *,
+        question: str = "",
+        docs_by_uid: dict[str, DocumentRecord] | None = None,
     ) -> tuple[str, list[RAGSource], int]:
-        """Format retrieved chunks within the character budget and extract source metadata."""
+        """Format retrieved chunks within the character budget and verify source metadata."""
         blocks: list[str] = []
         sources: list[RAGSource] = []
         used_chars = 0
+        lookup = docs_by_uid or {}
 
         for idx, chunk in enumerate(retrieved, start=1):
             remaining = self._max_context_chars - used_chars
@@ -288,8 +262,19 @@ class RAGService:
                 else:
                     break
 
+            doc_record = lookup.get(chunk.document_uid)
+            filename = doc_record.filename if doc_record is not None else chunk.filename
+            doc_id = doc_record.id if doc_record is not None else chunk.document_id
+            file_path = doc_record.file_path if doc_record is not None else ""
+            verified = bool(chunk.chunk_id and chunk.document_uid and chunk.page_number > 0)
+
+            source_num = len(sources) + 1
+            citation_label = (
+                f"[Source {source_num}] {filename} — Page {chunk.page_number}, "
+                f"Chunk #{chunk.chunk_index}"
+            )
             header = (
-                f"[Source {len(sources) + 1} | File: {chunk.filename} | "
+                f"[Source {source_num} | File: {filename} | "
                 f"Doc ID: {chunk.document_uid} | Page: {chunk.page_number} | "
                 f"Chunk: {chunk.chunk_index}]"
             )
@@ -297,18 +282,22 @@ class RAGService:
             used_chars += len(chunk_text)
             sources.append(
                 RAGSource(
-                    source_number=len(sources) + 1,
+                    source_number=source_num,
                     chunk_id=chunk.chunk_id,
-                    document_id=chunk.document_id,
+                    document_id=doc_id,
                     document_uid=chunk.document_uid,
-                    filename=chunk.filename,
+                    filename=filename,
                     page_number=chunk.page_number,
                     chunk_index=chunk.chunk_index,
                     similarity_score=chunk.similarity_score,
-                    snippet=_make_snippet(chunk_text),
+                    snippet=make_focused_excerpt(chunk_text, query=question, limit=240),
                     text=chunk_text,
                     char_count=len(chunk_text),
                     embedding_model=chunk.embedding_model,
+                    citation_label=citation_label,
+                    cited_in_answer=False,
+                    verified_chunk=verified,
+                    file_path=file_path,
                 )
             )
 
@@ -361,13 +350,20 @@ class RAGService:
                 f"top_k must be an integer between 1 and {MAX_RAG_TOP_K}."
             )
 
-        (
-            scope_type,
-            scope_label,
-            scoped_doc_ids,
-            target_uids,
-            empty_scope_reason,
-        ) = self._resolve_scope(workspace_id, document_id, document_ids)
+        scope = resolve_document_scope(
+            self._sqlite_manager,
+            self._vector_store,
+            workspace_id,
+            document_id=document_id,
+            document_ids=document_ids,
+            validation_error_cls=RAGValidationError,
+            storage_error_cls=RAGRetrievalError,
+        )
+        scope_type = scope.scope_type
+        scope_label = scope.scope_label
+        scoped_doc_ids = scope.scoped_document_ids
+        target_uids = scope.scoped_document_uids
+        empty_scope_reason = scope.empty_reason
 
         if empty_scope_reason is not None:
             return RAGResult(
@@ -423,7 +419,11 @@ class RAGService:
                 insufficient_context=True,
             )
 
-        context_text, sources, context_chars = self._build_context_and_sources(retrieved)
+        context_text, sources, context_chars = self._build_context_and_sources(
+            retrieved,
+            question=clean_question,
+            docs_by_uid=scope.documents_by_uid,
+        )
         if not sources:
             return RAGResult(
                 question=clean_question,
@@ -458,30 +458,41 @@ class RAGService:
             raise
 
         answer_text = chat_response.text.strip()
-        insufficient = _looks_insufficient(answer_text)
+        (
+            verified_answer,
+            verified_sources,
+            cited_nums,
+            invalid_nums,
+            citation_warning,
+        ) = _verify_answer_citations(answer_text, sources)
+        insufficient = _looks_insufficient(verified_answer)
         LOGGER.info(
-            "Completed RAG query (scope=%s, sources=%d, context_chars=%d, insufficient=%s).",
+            "Completed RAG query (scope=%s, sources=%d, cited=%d, context_chars=%d, insufficient=%s).",
             scope_type,
-            len(sources),
+            len(verified_sources),
+            len(cited_nums),
             context_chars,
             insufficient,
         )
         return RAGResult(
             question=clean_question,
-            answer=answer_text,
-            sources=sources,
+            answer=verified_answer,
+            sources=verified_sources,
             scope_type=scope_type,
             scope_label=scope_label,
             scoped_document_ids=scoped_doc_ids,
             scoped_document_uids=(
                 target_uids
                 if scope_type == "document"
-                else list(dict.fromkeys(src.document_uid for src in sources))
+                else list(dict.fromkeys(src.document_uid for src in verified_sources))
             ),
             top_k=effective_top_k,
-            retrieved_count=len(sources),
+            retrieved_count=len(verified_sources),
             context_char_count=context_chars,
             model=chat_response.model,
             has_context=True,
             insufficient_context=insufficient,
+            cited_source_numbers=cited_nums,
+            invalid_citations=invalid_nums,
+            citation_warning=citation_warning,
         )

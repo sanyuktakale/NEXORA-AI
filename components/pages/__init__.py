@@ -10,6 +10,10 @@ from components.pages.ask_documents import render_ask_documents_page
 from components.pages.documents import render_documents_page
 from components.pages.home import render_home_page
 from components.pages.notes import render_notes_page
+from components.pages.semantic_search import (
+    render_semantic_search_panel,
+    render_source_document_actions,
+)
 from components.pages.voice_assistant import render_voice_assistant_page
 from services.workspace_service import WorkspaceStatus
 
@@ -34,5 +38,7 @@ __all__ = [
     "render_documents_page",
     "render_home_page",
     "render_notes_page",
+    "render_semantic_search_panel",
+    "render_source_document_actions",
     "render_voice_assistant_page",
 ]

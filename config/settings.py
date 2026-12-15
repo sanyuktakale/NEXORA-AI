@@ -26,6 +26,7 @@ DEFAULT_EMBEDDING_MODEL = "all-MiniLM-L6-v2"
 DEFAULT_CHUNK_SIZE = 800
 DEFAULT_CHUNK_OVERLAP = 150
 DEFAULT_RAG_TOP_K = 5
+DEFAULT_SEARCH_TOP_K = 5
 
 # Resolve the repository root from `config/settings.py` -> `NEXORA-AI/`.
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
@@ -57,6 +58,7 @@ class Settings:
     chunk_size: int = DEFAULT_CHUNK_SIZE
     chunk_overlap: int = DEFAULT_CHUNK_OVERLAP
     rag_top_k: int = DEFAULT_RAG_TOP_K
+    search_top_k: int = DEFAULT_SEARCH_TOP_K
     # `repr=False` prevents accidental secret leakage in logs or tracebacks.
     gemini_api_key: str = field(default="", repr=False)
     gnani_api_key: str = field(default="", repr=False)
@@ -85,6 +87,7 @@ class Settings:
             "chunk_size": self.chunk_size,
             "chunk_overlap": self.chunk_overlap,
             "rag_top_k": self.rag_top_k,
+            "search_top_k": self.search_top_k,
             "gemini_api_key": mask_secret(self.gemini_api_key),
             "gnani_api_key": mask_secret(self.gnani_api_key),
         }
@@ -118,6 +121,12 @@ class Settings:
             minimum=1,
             maximum=12,
         )
+        search_top_k = parse_positive_int(
+            os.getenv("SEARCH_TOP_K"),
+            DEFAULT_SEARCH_TOP_K,
+            minimum=1,
+            maximum=20,
+        )
 
         return cls(
             app_name=(os.getenv("APP_NAME") or "").strip() or "NEXORA AI",
@@ -139,6 +148,7 @@ class Settings:
             chunk_size=chunk_size,
             chunk_overlap=raw_overlap,
             rag_top_k=rag_top_k,
+            search_top_k=search_top_k,
             gemini_api_key=(os.getenv("GEMINI_API_KEY") or "").strip(),
             gnani_api_key=(os.getenv("GNANI_API_KEY") or "").strip(),
         )

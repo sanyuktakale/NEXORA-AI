@@ -24,6 +24,7 @@ from services.indexing_service import VectorIndexingService
 from services.notes_service import NotesService
 from services.pdf_service import PDFProcessingService
 from services.rag_service import RAGService
+from services.semantic_search_service import SemanticSearchService
 from services.workspace_service import WorkspaceService
 from utils.helpers import get_logger
 
@@ -84,6 +85,12 @@ def main() -> None:
             ai_service,
             default_top_k=settings.rag_top_k,
         )
+        search_service = SemanticSearchService(
+            workspace_service.sqlite_manager,
+            workspace_service.vector_store,
+            embedding_service,
+            default_top_k=settings.search_top_k,
+        )
     except OSError as exc:
         LOGGER.exception("Workspace directory initialization error: %s", exc)
         st.error(
@@ -121,7 +128,12 @@ def main() -> None:
                 indexing_service=indexing_service,
             )
         elif selected_page == "Ask My Documents":
-            render_ask_documents_page(status, rag_service=rag_service)
+            render_ask_documents_page(
+                status,
+                rag_service=rag_service,
+                search_service=search_service,
+                document_service=document_service,
+            )
         else:
             renderer = PAGE_RENDERERS.get(selected_page)
             if renderer is None:
