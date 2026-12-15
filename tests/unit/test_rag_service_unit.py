@@ -10,10 +10,16 @@ from database.vector_store import VectorStoreManager
 from services.ai_service import AIConfigurationError, AIService
 from services.chunking_service import TextChunker
 from services.document_service import DocumentService
-from services.embedding_service import EmbeddingService
+from services.embedding_service import DEFAULT_EMBEDDING_DIMENSION, EmbeddingService
 from services.indexing_service import VectorIndexingService
 from services.pdf_service import PDFProcessingService
-from services.rag_service import INSUFFICIENT_CONTEXT_MESSAGE, RAGService, RAGValidationError
+from services.rag_service import (
+    INSUFFICIENT_CONTEXT_MESSAGE,
+    RAGService,
+    RAGSource,
+    RAGValidationError,
+    _verify_answer_citations,
+)
 
 pytestmark = pytest.mark.unit
 
@@ -200,3 +206,147 @@ def test_rag_insufficient_evidence_flag(
     )
     res = rag.ask_question(ws_alice.id, "What is the moon radius?", user_id=alice.id)
     assert res.insufficient_context is True
+
+
+def _sample_rag_sources() -> list[RAGSource]:
+    return [
+        RAGSource(
+            source_number=1,
+            chunk_id="doc_1_p1_c1",
+            document_id=1,
+            document_uid="doc_1",
+            filename="report.pdf",
+            page_number=1,
+            chunk_index=1,
+            similarity_score=0.91,
+            snippet="Report page 1",
+            text="Report page 1 content.",
+            char_count=22,
+            embedding_model="all-MiniLM-L6-v2",
+            citation_label="[Source 1] report.pdf — Page 1, Chunk #1",
+        ),
+        RAGSource(
+            source_number=2,
+            chunk_id="doc_2_p3_c1",
+            document_id=2,
+            document_uid="doc_2",
+            filename="notes.pdf",
+            page_number=3,
+            chunk_index=1,
+            similarity_score=0.84,
+            snippet="Notes page 3",
+            text="Notes page 3 content.",
+            char_count=21,
+            embedding_model="all-MiniLM-L6-v2",
+            citation_label="[Source 2] notes.pdf — Page 3, Chunk #1",
+        ),
+    ]
+
+
+def test_citation_parser_supports_plain_and_pipe_metadata_and_rejects_malformed() -> None:
+    """Verify [Source N] and [Source N | File: ...] parsing, deduplication, and sanitization."""
+    sources = _sample_rag_sources()
+
+    # 1. Plain [Source 1]
+    cleaned, updated, valid, invalid, warn = _verify_answer_citations(
+        "Summary point [Source 1].", sources
+    )
+    assert valid == [1]
+    assert invalid == []
+    assert warn == ""
+    assert updated[0].cited_in_answer is True
+    assert updated[1].cited_in_answer is False
+    assert cleaned == "Summary point [Source 1]."
+
+    # 2 & 3. Pipe-delimited metadata & case-insensitive multi-source + repeated deduplication
+    cleaned, updated, valid, invalid, warn = _verify_answer_citations(
+        "First [Source 1 | File: report.pdf | Page: 1], repeat [Source 1], "
+        "second [source 2 | File: notes.pdf | Page: 3].",
+        sources,
+    )
+    assert valid == [1, 2]
+    assert invalid == []
+    assert warn == ""
+    assert [s.cited_in_answer for s in updated] == [True, True]
+
+    # 4. Invalid / out-of-range source numbers (both plain and pipe-delimited) are sanitized
+    cleaned, updated, valid, invalid, warn = _verify_answer_citations(
+        "Grounded [Source 1 | File: report.pdf | Page: 1] plus [Source 0] and "
+        "[Source 3 | File: missing.pdf | Page: 2] and [Source 99].",
+        sources,
+    )
+    assert valid == [1]
+    assert invalid == [0, 3, 99]
+    assert "[Source 1 | File: report.pdf | Page: 1]" in cleaned
+    assert "[Source 0]" not in cleaned
+    assert "[Source 3 | File: missing.pdf | Page: 2]" not in cleaned
+    assert "[Source 99]" not in cleaned
+    assert cleaned.count("[unverified source removed]") == 3
+    assert "Removed unverified citation reference(s)" in warn
+
+    # 5. Malformed citation syntax must not match as valid or fabricated citations
+    malformed = (
+        "[Source] [Source abc] [Source -1] [Source 1a] [Source 1.5] "
+        "[Source 1 extra] [Source 1 | ] Source 1 [Source 1\n| File: notes.pdf]"
+    )
+    cleaned, updated, valid, invalid, warn = _verify_answer_citations(malformed, sources)
+    assert valid == []
+    assert invalid == []
+    assert warn == ""
+    assert all(not s.cited_in_answer for s in updated)
+    assert cleaned == malformed
+
+
+def test_rag_pipeline_preserves_retrieved_metadata_over_llm_citation_text(
+    isolated_settings: Settings,
+    sqlite_manager: SQLiteManager,
+    vector_store: VectorStoreManager,
+    authenticated_users: dict,
+    fake_embedding_model,
+    fake_gemini_client_factory,
+) -> None:
+    """Confirm displayed RAGSource metadata always comes from retrieved records, never LLM text."""
+    alice = authenticated_users["alice"]
+    ws_alice = authenticated_users["ws_alice"]
+    _seed_indexed_pdf(
+        sqlite_manager=sqlite_manager,
+        vector_store=vector_store,
+        settings=isolated_settings,
+        user_id=alice.id,
+        workspace_id=ws_alice.id,
+        filename="true_architecture.pdf",
+        pages=[
+            "ChromaDB persists vectors locally.",
+            "SQLite stores workspace metadata reliably.",
+        ],
+        embed_model=fake_embedding_model,
+    )
+    # Gemini echoes full pipe citation with inaccurate/spoofed filename & page plus invalid [Source 5]
+    client = fake_gemini_client_factory(
+        replies=[
+            "ChromaDB stores vectors locally [source 1 | File: spoofed.pdf | Page: 999]. "
+            "SQLite stores metadata [Source 2 | File: true_architecture.pdf | Page: 2] "
+            "[Source 5 | File: phantom.pdf | Page: 8]."
+        ]
+    )
+    rag = RAGService(
+        sqlite_manager,
+        vector_store,
+        EmbeddingService(model=fake_embedding_model),
+        AIService(isolated_settings, client=client),
+    )
+
+    res = rag.ask_question(ws_alice.id, "How does ChromaDB store vectors?", user_id=alice.id)
+    assert res.cited_source_numbers == [1, 2]
+    assert res.invalid_citations == [5]
+    assert "[Source 5" not in res.answer
+    assert "[unverified source removed]" in res.answer
+
+    # Authoritative retrieved source metadata is never overwritten by LLM text
+    by_num = {src.source_number: src for src in res.sources}
+    assert by_num[1].filename == "true_architecture.pdf"
+    assert by_num[1].cited_in_answer is True
+    assert by_num[2].filename == "true_architecture.pdf"
+    assert by_num[2].cited_in_answer is True
+    assert all("spoofed.pdf" not in src.citation_label for src in res.sources)
+    assert all(src.page_number in {1, 2} for src in res.sources)
