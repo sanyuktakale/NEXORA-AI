@@ -596,7 +596,12 @@ class TestVoiceAssistantUI(unittest.TestCase):
 
     def test_no_api_credentials_committed_in_env_example_or_repo(self) -> None:
         env_example = (PROJECT_ROOT / ".env.example").read_text(encoding="utf-8")
-        self.assertIn("GNANI_STT_URL=https://api.vachana.ai/stt/v3", env_example)
+        gnani_stt_lines = [
+            line.strip()
+            for line in env_example.splitlines()
+            if line.strip().startswith("GNANI_STT_URL=")
+        ]
+        self.assertEqual(gnani_stt_lines, ["GNANI_STT_URL="])
         for line in env_example.splitlines():
             if line.strip().startswith("GNANI_API_KEY="):
                 self.assertEqual(line.strip(), "GNANI_API_KEY=")
