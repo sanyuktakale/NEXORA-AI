@@ -125,6 +125,7 @@ NEXORA-AI/
 │   │   ├── test_productivity_tools_unit.py
 │   │   ├── test_rag_service_unit.py
 │   │   ├── test_semantic_search_unit.py
+│   │   ├── test_speech_service_unit.py
 │   │   └── test_workspace_notes_docs_unit.py
 │   ├── integration/          # Opt-in live external API connectivity tests (skipped by default)
 │   │   └── test_live_services.py
@@ -369,28 +370,36 @@ Every private workspace view (`Home`, `AI Chat`, `My Documents`, `Notes`, `Ask M
 
 ### 7. Run Automated Tests (Cycle 15 `pytest` Suite)
 
-With `(.venv)` active and dependencies installed (`python -m pip install -r requirements.txt`), run compilation checks and the automated test suite:
+With `(.venv)` active, install all project and test dependencies first:
 
 ```bash
+python -m pip install -r requirements.txt
+```
+
+Then run compilation checks and the automated tests:
+
+```bash
+# Syntax compilation check
 python -m compileall -q app.py config components database services utils tests
 
-# Run the complete suite (modular pytest unit tests + existing unittest/AppTest suites; live API tests skipped)
-python -m pytest -v
-
-# Run only the fast modular unit tests under tests/unit/
+# Run only the fast, isolated modular pytest unit suite (tests/unit/, no paid APIs)
 python -m pytest tests/unit -m unit -v
 
-# Run existing unittest/AppTest suite directly
+# Run the complete pytest suite (modular unit tests + legacy unittest/AppTest suites; live integration tests skipped by default)
+python -m pytest -v
+
+# Inspect / run live external API integration tests (requires NEXORA_RUN_LIVE_TESTS=1 and real credentials; skipped otherwise)
+python -m pytest -m integration -v
+
+# Run the legacy unittest/AppTest suite directly
 python -m unittest discover -s tests -v
 ```
 
-> **Mocked Unit Tests vs. Live Integration Tests:**
-> - Normal test runs (`pytest` / `pytest -m unit`) use isolated `tmp_path` directories, temporary SQLite/ChromaDB databases, and deterministic fake Gemini/embedding/HTTP doubles. They verify application logic, validation, and security isolation **without making paid external API calls**, and cannot prove live external API availability on their own.
-> - Real external API smoke tests live in `tests/integration/test_live_services.py` (`@pytest.mark.integration`) and are **skipped by default**. Run them explicitly only when authorized keys (`GEMINI_API_KEY`, `GNANI_API_KEY`) and network access are available:
->
-> ```bash
-> NEXORA_RUN_LIVE_TESTS=1 python -m pytest -m integration -v
-> ```
+> **Test Suite Notes (`pytest` vs `unittest` vs Integration):**
+> - **Modular unit tests (`pytest tests/unit -m unit -v`):** Use isolated `tmp_path` directories, temporary SQLite/ChromaDB databases, synthetic audio/PDFs, and mocked Gemini/Gnani/embedding doubles. They run offline without paid API calls and **do not prove live external API availability**.
+> - **Full `pytest` suite (`pytest -v`):** Runs both the modular unit tests in `tests/unit/` and the existing `unittest`/`AppTest` suites in `tests/test_*.py`, while skipping `tests/integration/test_live_services.py` unless `NEXORA_RUN_LIVE_TESTS=1`.
+> - **Legacy `unittest` runner (`python -m unittest discover -s tests -v`):** Runs only the legacy `tests/test_*.py` `unittest.TestCase` modules and does **not** run `pytest`-fixture unit modules under `tests/unit/` or replace the full `pytest` suite.
+> - **Opt-in live integration tests (`NEXORA_RUN_LIVE_TESTS=1 python -m pytest -m integration -v`):** Actually call live Gemini (`GEMINI_API_KEY`) and Gnani (`GNANI_API_KEY`) endpoints; skipped automatically during normal automated runs.
 
 ## Contributing
 
