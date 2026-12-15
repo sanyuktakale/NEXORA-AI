@@ -21,7 +21,7 @@ PAGE_DESCRIPTIONS: dict[str, str] = {
     "Notes": "Personal knowledge notes workspace (SQLite).",
     "Ask My Documents": "Standalone semantic vector search & grounded Gemini RAG Q&A.",
     "Voice Assistant": "Gnani Prisma voice transcription, review, and AI/RAG Q&A.",
-    "AI Tools": "Gemini productivity tools (summarizer, email, grammar, action items, meeting notes, rewriter).",
+    "AI Tools": "Gemini productivity tools and controlled AI Agent with approved internal tool execution.",
 }
 
 NAV_STATE_KEY = "nexora_active_page"
@@ -73,7 +73,7 @@ def render_sidebar(app_name: str, app_env: str) -> str:
     with st.sidebar:
         st.title(app_name)
         st.caption("Your Personal AI Knowledge Workspace")
-        st.caption(f"Cycle 12 | Environment: `{app_env}`")
+        st.caption(f"Cycle 13 | Environment: `{app_env}`")
         st.divider()
 
         selected_page = st.radio(

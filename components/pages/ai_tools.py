@@ -5,7 +5,9 @@ from __future__ import annotations
 import streamlit as st
 
 from components.layout import render_page_intro, render_summary_card
+from components.pages.ai_agent import _get_agent_service, render_ai_agent_panel
 from config.settings import get_settings
+from services.agent_service import AgentService
 from services.ai_service import AIService, AIServiceError
 from services.ai_tools_service import (
     ACTION_STYLE_OPTIONS,
@@ -268,20 +270,22 @@ def _render_tool_tab(spec: AIToolSpec, tools_service: AIToolsService) -> None:
 def render_ai_tools_page(
     status: WorkspaceStatus,
     tools_service: AIToolsService | None = None,
+    agent_service: AgentService | None = None,
 ) -> None:
-    """Render the interactive Cycle 12 AI Productivity Tools workspace."""
+    """Render the interactive Cycle 12–13 AI Productivity Tools and Agent workspace."""
     render_page_intro(
         title="AI Tools",
         description=(
-            "Single-turn productivity utilities powered by NEXORA's shared Gemini "
-            "service: summarize text, draft emails, polish grammar, extract action "
-            "items, generate meeting notes, and rewrite content with editable, "
-            "copy-ready results."
+            "Single-turn productivity utilities and a controlled AI Agent powered by "
+            "NEXORA's shared Gemini service: summarize text, draft emails, polish "
+            "grammar, extract action items, generate meeting notes, rewrite content, "
+            "or let the AI Agent select approved internal tools."
         ),
     )
 
     service = _get_tools_service(tools_service)
     tool_specs = service.list_tools()
+    resolved_agent = _get_agent_service(agent_service)
 
     stat_cols = st.columns(3)
     with stat_cols[0]:
@@ -312,7 +316,9 @@ def render_ai_tools_page(
             "add your `GEMINI_API_KEY`, and restart Streamlit to enable AI Tools."
         )
 
-    tabs = st.tabs([spec.name for spec in tool_specs])
-    for tab, spec in zip(tabs, tool_specs):
+    tabs = st.tabs([spec.name for spec in tool_specs] + ["AI Agent"])
+    for tab, spec in zip(tabs[: len(tool_specs)], tool_specs):
         with tab:
             _render_tool_tab(spec, service)
+    with tabs[-1]:
+        render_ai_agent_panel(status, agent_service=resolved_agent)

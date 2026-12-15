@@ -26,11 +26,12 @@ def render_home_page(status: WorkspaceStatus) -> None:
         st.write(
             "Organize your documents, capture personal notes, chat with Gemini, "
             "run standalone semantic search, ask document-grounded RAG questions, "
-            "transcribe voice prompts with Gnani Prisma, and use 6 Gemini "
-            "productivity tools inside your local knowledge workspace. SQLite "
-            "persistence, Notes CRUD, PDF/TXT uploads, PDF extraction, ChromaDB "
-            "vector indexing, Semantic Search, RAG Q&A with verified citations, "
-            "Gnani STT Voice Assistant, and AI Productivity Tools are active; "
+            "transcribe voice prompts with Gnani Prisma, and run 6 Gemini "
+            "productivity tools or a controlled AI Agent inside your local "
+            "knowledge workspace. SQLite persistence, Notes CRUD, PDF/TXT uploads, "
+            "PDF extraction, ChromaDB vector indexing, Semantic Search, RAG Q&A "
+            "with verified citations, Gnani STT Voice Assistant, AI Productivity "
+            "Tools, and the Controlled AI Agent are active; "
             "OCR for scanned PDFs remains scheduled for upcoming cycles."
         )
         workspace_id_label = (
@@ -118,8 +119,8 @@ def render_home_page(status: WorkspaceStatus) -> None:
         ),
         (
             "AI Tools",
-            "Text summarizer, email generator, grammar improver, action items, meeting notes, and rewriter.",
-            "Active: Gemini Tools (`services/ai_tools_service.py`)",
+            "6 Gemini productivity tools plus a controlled AI Agent over approved internal tools.",
+            "Active: Tools & Agent (`services/ai_tools_service.py`, `services/agent_service.py`)",
         ),
     )
 
