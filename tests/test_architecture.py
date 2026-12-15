@@ -60,6 +60,7 @@ class TestArchitectureStructure(unittest.TestCase):
             "components.pages.ai_tools",
             "services",
             "services.ai_service",
+            "services.ai_tools_service",
             "services.chunking_service",
             "services.document_service",
             "services.embedding_service",

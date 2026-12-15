@@ -9,6 +9,7 @@ from components.navigation import record_page_visit, render_sidebar
 from components.pages import (
     PAGE_RENDERERS,
     render_ai_chat_page,
+    render_ai_tools_page,
     render_ask_documents_page,
     render_documents_page,
     render_home_page,
@@ -18,6 +19,7 @@ from components.pages import (
 from config.settings import get_settings
 from database.sqlite_manager import DatabaseError
 from services.ai_service import AIService
+from services.ai_tools_service import AIToolsService
 from services.chunking_service import TextChunker
 from services.document_service import DocumentService
 from services.embedding_service import EmbeddingService
@@ -94,6 +96,7 @@ def main() -> None:
             default_top_k=settings.search_top_k,
         )
         speech_service = SpeechService(settings)
+        ai_tools_service = AIToolsService(ai_service)
     except OSError as exc:
         LOGGER.exception("Workspace directory initialization error: %s", exc)
         st.error(
@@ -144,6 +147,11 @@ def main() -> None:
                 ai_service=ai_service,
                 rag_service=rag_service,
                 document_service=document_service,
+            )
+        elif selected_page == "AI Tools":
+            render_ai_tools_page(
+                status,
+                tools_service=ai_tools_service,
             )
         else:
             renderer = PAGE_RENDERERS.get(selected_page)

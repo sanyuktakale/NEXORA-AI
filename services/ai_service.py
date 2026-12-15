@@ -529,7 +529,7 @@ class AIService:
         )
         return self._execute_generate_content(client, contents, config)
 
-    def generate_grounded_response(
+    def _generate_single_turn(
         self,
         prompt: str,
         *,
@@ -537,12 +537,7 @@ class AIService:
         max_output_tokens: int | None = None,
         temperature: float | None = None,
     ) -> ChatResponse:
-        """Generate a single-turn grounded response using an explicit RAG system instruction."""
-        if not isinstance(prompt, str) or not prompt.strip():
-            raise AIValidationError("Grounded prompt cannot be empty.")
-        if not isinstance(system_instruction, str) or not system_instruction.strip():
-            raise AIValidationError("System instruction cannot be empty.")
-
+        """Execute a single-turn Gemini request with explicit system instructions."""
         client = self._get_client()
         effective_tokens = (
             max_output_tokens
@@ -566,6 +561,46 @@ class AIService:
             temperature=effective_temp,
         )
         return self._execute_generate_content(client, contents, config)
+
+    def generate_with_instruction(
+        self,
+        prompt: str,
+        *,
+        system_instruction: str,
+        max_output_tokens: int | None = None,
+        temperature: float | None = None,
+    ) -> ChatResponse:
+        """Generate a single-turn response for an explicit task prompt and instruction."""
+        if not isinstance(prompt, str) or not prompt.strip():
+            raise AIValidationError("Prompt cannot be empty.")
+        if not isinstance(system_instruction, str) or not system_instruction.strip():
+            raise AIValidationError("System instruction cannot be empty.")
+        return self._generate_single_turn(
+            prompt,
+            system_instruction=system_instruction,
+            max_output_tokens=max_output_tokens,
+            temperature=temperature,
+        )
+
+    def generate_grounded_response(
+        self,
+        prompt: str,
+        *,
+        system_instruction: str,
+        max_output_tokens: int | None = None,
+        temperature: float | None = None,
+    ) -> ChatResponse:
+        """Generate a single-turn grounded response using an explicit RAG system instruction."""
+        if not isinstance(prompt, str) or not prompt.strip():
+            raise AIValidationError("Grounded prompt cannot be empty.")
+        if not isinstance(system_instruction, str) or not system_instruction.strip():
+            raise AIValidationError("System instruction cannot be empty.")
+        return self._generate_single_turn(
+            prompt,
+            system_instruction=system_instruction,
+            max_output_tokens=max_output_tokens,
+            temperature=temperature,
+        )
 
     def generate_response(self, prompt: str) -> str:
         """Convenience wrapper returning plain text for single-turn prompts."""

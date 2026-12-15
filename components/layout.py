@@ -52,13 +52,13 @@ def render_summary_card(
 def render_overview() -> None:
     """Render a concise summary of the layered NEXORA AI architecture."""
     st.info(
-        "Cycle 1–11 foundation active: Python environment, modular architecture, "
+        "Cycle 1–12 foundation active: Python environment, modular architecture, "
         "Streamlit dashboard navigation, SQLite persistence, Notes & Document "
         "management, Gemini AI Chat, PDF text extraction, local Sentence "
         "Transformer + ChromaDB vector indexing, standalone Semantic Search, "
-        "grounded Ask My Documents RAG Q&A with verified citations, and Gnani Prisma "
-        "Voice Assistant transcription are running. "
-        "OCR and extra AI Tools remain scheduled for upcoming cycles."
+        "grounded Ask My Documents RAG Q&A with verified citations, Gnani Prisma "
+        "Voice Assistant transcription, and 6 Gemini Productivity Tools are running. "
+        "OCR for scanned PDFs remains scheduled for upcoming cycles."
     )
 
     col1, col2, col3 = st.columns(3)
@@ -109,7 +109,8 @@ def render_architecture_overview() -> None:
 | :--- | :--- | :--- |
 | SQLite | `database/sqlite_manager.py` | Active (Cycle 4–7) |
 | ChromaDB | `database/vector_store.py` | Active Vector Storage & Similarity Query (Cycle 8–9) |
-| Gemini LLM | `services/ai_service.py` | Active (Cycle 6 & Cycle 9 RAG) |
+| Gemini LLM | `services/ai_service.py` | Active (Cycle 6, Cycle 9 RAG, Cycle 12 Tools) |
+| AI Tools | `services/ai_tools_service.py` | Active (Cycle 12 Productivity Suite) |
 | RAG & Search | `services/rag_service.py`, `services/semantic_search_service.py` | Active (Cycle 9–10; `KnowledgeService` placeholder kept) |
 | Gnani Voice | `services/speech_service.py` | Active (Cycle 11 REST STT `/stt/v3`) |
         """
