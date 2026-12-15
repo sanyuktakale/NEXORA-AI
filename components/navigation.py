@@ -20,7 +20,7 @@ PAGE_DESCRIPTIONS: dict[str, str] = {
     "My Documents": "Personal document library and local uploads.",
     "Notes": "Personal knowledge notes workspace (SQLite).",
     "Ask My Documents": "Standalone semantic vector search & grounded Gemini RAG Q&A.",
-    "Voice Assistant": "Voice input and transcription (Gnani placeholder).",
+    "Voice Assistant": "Gnani Prisma voice transcription, review, and AI/RAG Q&A.",
     "AI Tools": "Structured AI utilities and environment readiness.",
 }
 
@@ -73,7 +73,7 @@ def render_sidebar(app_name: str, app_env: str) -> str:
     with st.sidebar:
         st.title(app_name)
         st.caption("Your Personal AI Knowledge Workspace")
-        st.caption(f"Cycle 10 | Environment: `{app_env}`")
+        st.caption(f"Cycle 11 | Environment: `{app_env}`")
         st.divider()
 
         selected_page = st.radio(
@@ -85,8 +85,7 @@ def render_sidebar(app_name: str, app_env: str) -> str:
         st.divider()
         st.caption(PAGE_DESCRIPTIONS.get(selected_page, ""))
         st.caption(
-            "OCR, Gnani voice assistant, and extra AI Tools remain "
-            "scheduled for upcoming cycles."
+            "OCR and extra AI Tools remain scheduled for upcoming cycles."
         )
 
     return str(selected_page)

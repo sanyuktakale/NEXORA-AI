@@ -4,3 +4,4 @@ google-genai>=1.0.0,<2.0.0
 pypdf>=5.0.0,<7.0.0
 sentence-transformers>=3.0.0,<7.0.0
 chromadb>=1.0.0,<2.0.0
+requests>=2.31.0,<3.0.0
