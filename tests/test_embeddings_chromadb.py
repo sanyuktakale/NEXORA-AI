@@ -17,9 +17,11 @@ from pypdf.generic import DecodedStreamObject, DictionaryObject, NameObject
 from streamlit.testing.v1 import AppTest
 
 from components.navigation import NAV_STATE_KEY
+from components.pages.auth import AUTH_SESSION_TOKEN_KEY
 from config.settings import PROJECT_ROOT, Settings, reset_settings_cache
 from database.sqlite_manager import SQLiteManager
 from database.vector_store import VectorStoreError, VectorStoreManager
+from services.auth_service import AuthService
 from services.chunking_service import (
     ChunkingError,
     TextChunker,
@@ -472,7 +474,11 @@ class TestChromaVectorStoreAndIndexing(unittest.TestCase):
                     chunk_overlap=25,
                 )
                 ws_service = WorkspaceService(settings)
-                ws = ws_service.initialize_workspace()
+                ws_service.initialize_storage()
+                auth_service = AuthService(ws_service.sqlite_manager)
+                user = auth_service.register_user("vecuser", "vec@example.com", "VecPass123!")
+                ws = ws_service.ensure_user_workspace(user.id, display_name=user.display_name)
+                token = auth_service.login("vecuser", "VecPass123!").token
                 doc_service = DocumentService(
                     ws_service.sqlite_manager,
                     settings.data_dir / "documents",
@@ -483,14 +489,17 @@ class TestChromaVectorStoreAndIndexing(unittest.TestCase):
                     ws.id,
                     "study.pdf",
                     _build_pdf_bytes(["Embeddings convert text chunks into vectors cleanly."]),
+                    user_id=user.id,
                 )
-                pdf_service.process_document(ws.id, doc.id)
+                pdf_service.process_document(ws.id, doc.id, user_id=user.id)
 
                 fake_model = _DeterministicFakeModel()
                 with patch("config.settings.get_settings", return_value=settings), patch.object(
                     EmbeddingService, "_load_model", return_value=fake_model
                 ):
-                    app = AppTest.from_file(str(PROJECT_ROOT / "app.py")).run(timeout=10)
+                    app = AppTest.from_file(str(PROJECT_ROOT / "app.py"))
+                    app.session_state[AUTH_SESSION_TOKEN_KEY] = token
+                    app = app.run(timeout=10)
                     self.assertFalse(app.exception)
                     app.sidebar.radio[0].set_value("My Documents").run(timeout=10)
                     self.assertFalse(app.exception)
@@ -500,7 +509,7 @@ class TestChromaVectorStoreAndIndexing(unittest.TestCase):
                     index_btn.click().run(timeout=10)
                     self.assertFalse(app.exception)
 
-                    updated = ws_service.sqlite_manager.get_document_by_id(ws.id, doc.id)
+                    updated = ws_service.sqlite_manager.get_document_by_id(ws.id, doc.id, user_id=user.id)
                     assert updated is not None
                     self.assertEqual(updated.vector_status, "indexed")
                     self.assertGreaterEqual(updated.vector_chunk_count, 1)
@@ -509,7 +518,7 @@ class TestChromaVectorStoreAndIndexing(unittest.TestCase):
                     del_btn.click().run(timeout=10)
                     self.assertFalse(app.exception)
 
-                    cleared = ws_service.sqlite_manager.get_document_by_id(ws.id, doc.id)
+                    cleared = ws_service.sqlite_manager.get_document_by_id(ws.id, doc.id, user_id=user.id)
                     assert cleared is not None
                     self.assertEqual(cleared.vector_status, "not_indexed")
                     self.assertEqual(cleared.vector_chunk_count, 0)

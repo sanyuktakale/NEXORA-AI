@@ -37,6 +37,7 @@ class StoredVectorRecord:
     embedding_model: str
     embedding_dimension: int
     embedding: list[float] | None = None
+    user_id: int | None = None
 
 
 @dataclass(frozen=True)
@@ -57,6 +58,7 @@ class RetrievedChunk:
     embedding_dimension: int
     distance: float
     similarity_score: float
+    user_id: int | None = None
 
 
 def _coerce_chunk_tuple(
@@ -219,21 +221,22 @@ class VectorStoreManager:
             ids.append(chunk_id)
             vectors.append(vec)
             documents_text.append(text)
-            metadatas.append(
-                {
-                    "chunk_id": chunk_id,
-                    "document_id": doc_id,
-                    "document_uid": doc_uid,
-                    "workspace_id": ws_id,
-                    "page_number": page_number,
-                    "chunk_index": chunk_index,
-                    "filename": filename or document.filename,
-                    "source_hash": source_hash or document.processed_hash,
-                    "char_count": char_count,
-                    "embedding_model": clean_model,
-                    "embedding_dimension": len(vec),
-                }
-            )
+            meta_entry: dict[str, str | int] = {
+                "chunk_id": chunk_id,
+                "document_id": doc_id,
+                "document_uid": doc_uid,
+                "workspace_id": ws_id,
+                "page_number": page_number,
+                "chunk_index": chunk_index,
+                "filename": filename or document.filename,
+                "source_hash": source_hash or document.processed_hash,
+                "char_count": char_count,
+                "embedding_model": clean_model,
+                "embedding_dimension": len(vec),
+            }
+            if document.user_id is not None:
+                meta_entry["user_id"] = int(document.user_id)
+            metadatas.append(meta_entry)
 
         return ids, vectors, documents_text, metadatas
 
@@ -290,7 +293,11 @@ class VectorStoreManager:
             embeddings,
             embedding_model,
         )
-        self.delete_document_vectors(document.workspace_id, document.document_uid)
+        self.delete_document_vectors(
+            document.workspace_id,
+            document.document_uid,
+            user_id=document.user_id,
+        )
         collection = self._get_collection()
         try:
             collection.upsert(
@@ -315,11 +322,30 @@ class VectorStoreManager:
         return len(ids)
 
     @staticmethod
-    def _document_where(workspace_id: int, document_uid: str) -> dict[str, Any]:
+    def _document_where(
+        workspace_id: int,
+        document_uid: str,
+        *,
+        user_id: int | None = None,
+    ) -> dict[str, Any]:
+        clauses: list[dict[str, Any]] = [
+            {"workspace_id": int(workspace_id)},
+            {"document_uid": str(document_uid)},
+        ]
+        if user_id is not None:
+            clauses.append({"user_id": int(user_id)})
+        return {"$and": clauses}
+
+    @staticmethod
+    def _workspace_where(
+        workspace_id: int, *, user_id: int | None = None
+    ) -> dict[str, Any]:
+        if user_id is None:
+            return {"workspace_id": int(workspace_id)}
         return {
             "$and": [
                 {"workspace_id": int(workspace_id)},
-                {"document_uid": str(document_uid)},
+                {"user_id": int(user_id)},
             ]
         }
 
@@ -328,6 +354,7 @@ class VectorStoreManager:
         workspace_id: int,
         document_uid: str,
         *,
+        user_id: int | None = None,
         include_embeddings: bool = False,
     ) -> list[StoredVectorRecord]:
         """List stored vector chunks and metadata for a document in deterministic order."""
@@ -343,7 +370,9 @@ class VectorStoreManager:
 
         try:
             raw = collection.get(
-                where=self._document_where(workspace_id, document_uid.strip()),
+                where=self._document_where(
+                    workspace_id, document_uid.strip(), user_id=user_id
+                ),
                 include=include_fields,
             )
         except Exception as exc:
@@ -357,6 +386,10 @@ class VectorStoreManager:
         records: list[StoredVectorRecord] = []
         for idx, chunk_id in enumerate(ids):
             meta = metadatas[idx] if idx < len(metadatas) and metadatas[idx] else {}
+            raw_meta_uid = meta.get("user_id")
+            chunk_user_id = int(raw_meta_uid) if raw_meta_uid is not None else None
+            if user_id is not None and chunk_user_id != int(user_id):
+                continue
             text = (
                 str(documents_text[idx])
                 if idx < len(documents_text) and documents_text[idx] is not None
@@ -382,13 +415,20 @@ class VectorStoreManager:
                     embedding_model=str(meta.get("embedding_model", "")),
                     embedding_dimension=dim,
                     embedding=vector_list,
+                    user_id=chunk_user_id,
                 )
             )
 
         records.sort(key=lambda item: (item.page_number, item.chunk_index, item.chunk_id))
         return records
 
-    def delete_document_vectors(self, workspace_id: int, document_uid: str) -> int:
+    def delete_document_vectors(
+        self,
+        workspace_id: int,
+        document_uid: str,
+        *,
+        user_id: int | None = None,
+    ) -> int:
         """Delete all stored vectors belonging to `document_uid` in `workspace_id`."""
         if workspace_id <= 0 or not document_uid.strip():
             raise VectorStoreError("Valid workspace_id and document_uid are required.")
@@ -396,7 +436,9 @@ class VectorStoreManager:
             return 0
 
         collection = self._get_collection()
-        where_filter = self._document_where(workspace_id, document_uid.strip())
+        where_filter = self._document_where(
+            workspace_id, document_uid.strip(), user_id=user_id
+        )
         try:
             existing = collection.get(where=where_filter, include=[])
             ids = list(existing.get("ids") or [])
@@ -414,27 +456,40 @@ class VectorStoreManager:
         LOGGER.info("Deleted %d vector(s) for document %s from ChromaDB.", len(ids), document_uid)
         return len(ids)
 
-    def count_document_vectors(self, workspace_id: int, document_uid: str) -> int:
+    def count_document_vectors(
+        self,
+        workspace_id: int,
+        document_uid: str,
+        *,
+        user_id: int | None = None,
+    ) -> int:
         """Return the number of vectors currently stored for one document."""
         if workspace_id <= 0 or not document_uid.strip() or not self.persist_directory.exists():
             return 0
         collection = self._get_collection()
         try:
             existing = collection.get(
-                where=self._document_where(workspace_id, document_uid.strip()),
+                where=self._document_where(
+                    workspace_id, document_uid.strip(), user_id=user_id
+                ),
                 include=[],
             )
             return len(existing.get("ids") or [])
         except Exception as exc:
             raise VectorStoreError(f"Failed to count document vectors: {exc}") from exc
 
-    def count_workspace_vectors(self, workspace_id: int) -> int:
-        """Return total number of stored vectors in the given workspace."""
+    def count_workspace_vectors(
+        self, workspace_id: int, *, user_id: int | None = None
+    ) -> int:
+        """Return total number of stored vectors in the given workspace/user scope."""
         if workspace_id <= 0 or not self.persist_directory.exists():
             return 0
         collection = self._get_collection()
         try:
-            existing = collection.get(where={"workspace_id": int(workspace_id)}, include=[])
+            existing = collection.get(
+                where=self._workspace_where(workspace_id, user_id=user_id),
+                include=[],
+            )
             return len(existing.get("ids") or [])
         except Exception as exc:
             raise VectorStoreError(f"Failed to count workspace vectors: {exc}") from exc
@@ -454,10 +509,11 @@ class VectorStoreManager:
         query_embedding: Sequence[float],
         *,
         workspace_id: int,
+        user_id: int | None = None,
         top_k: int = 5,
         document_uids: Sequence[str] | None = None,
     ) -> list[RetrievedChunk]:
-        """Return up to `top_k` nearest chunks in ChromaDB scoped to workspace/documents."""
+        """Return up to `top_k` nearest chunks in ChromaDB scoped to user/workspace/documents."""
         if workspace_id <= 0:
             raise VectorStoreError("A valid workspace_id is required for retrieval.")
         if not isinstance(top_k, int) or top_k <= 0:
@@ -490,18 +546,23 @@ class VectorStoreManager:
 
         collection = self._get_collection()
         if scoped_uids is None:
-            where_filter: dict[str, Any] = {"workspace_id": int(workspace_id)}
-            available = self.count_workspace_vectors(workspace_id)
+            where_filter: dict[str, Any] = self._workspace_where(workspace_id, user_id=user_id)
+            available = self.count_workspace_vectors(workspace_id, user_id=user_id)
         elif len(scoped_uids) == 1:
-            where_filter = self._document_where(workspace_id, scoped_uids[0])
-            available = self.count_document_vectors(workspace_id, scoped_uids[0])
+            where_filter = self._document_where(
+                workspace_id, scoped_uids[0], user_id=user_id
+            )
+            available = self.count_document_vectors(
+                workspace_id, scoped_uids[0], user_id=user_id
+            )
         else:
-            where_filter = {
-                "$and": [
-                    {"workspace_id": int(workspace_id)},
-                    {"document_uid": {"$in": scoped_uids}},
-                ]
-            }
+            clauses: list[dict[str, Any]] = [
+                {"workspace_id": int(workspace_id)},
+                {"document_uid": {"$in": scoped_uids}},
+            ]
+            if user_id is not None:
+                clauses.append({"user_id": int(user_id)})
+            where_filter = {"$and": clauses}
             try:
                 matched = collection.get(where=where_filter, include=[])
                 available = len(matched.get("ids") or [])
@@ -537,6 +598,10 @@ class VectorStoreManager:
         results: list[RetrievedChunk] = []
         for idx, chunk_id in enumerate(ids):
             meta = metadatas[idx] if idx < len(metadatas) and metadatas[idx] else {}
+            raw_meta_uid = meta.get("user_id")
+            chunk_user_id = int(raw_meta_uid) if raw_meta_uid is not None else None
+            if user_id is not None and chunk_user_id != int(user_id):
+                continue
             text = (
                 str(documents_text[idx])
                 if idx < len(documents_text) and documents_text[idx] is not None
@@ -564,6 +629,7 @@ class VectorStoreManager:
                     embedding_dimension=int(meta.get("embedding_dimension", len(vec))),
                     distance=raw_dist,
                     similarity_score=similarity,
+                    user_id=chunk_user_id,
                 )
             )
         return results

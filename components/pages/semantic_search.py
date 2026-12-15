@@ -55,6 +55,7 @@ def render_source_document_actions(
     document_service: DocumentService,
     *,
     workspace_id: int,
+    user_id: int | None = None,
     document_id: int,
     document_uid: str,
     filename: str,
@@ -62,7 +63,7 @@ def render_source_document_actions(
     key_prefix: str,
 ) -> None:
     """Safely identify, inspect page text, and allow opening the original uploaded file."""
-    doc_record = document_service.get_document(workspace_id, document_id)
+    doc_record = document_service.get_document(workspace_id, document_id, user_id=user_id)
     if doc_record is None:
         st.caption("Original file record is unavailable in the active workspace.")
         return
@@ -75,7 +76,9 @@ def render_source_document_actions(
     action_cols = st.columns([1.4, 1.4, 1.2])
     with action_cols[0]:
         try:
-            resolved_path = document_service.resolve_document_path(doc_record)
+            resolved_path = document_service.resolve_document_path(
+                doc_record, user_id=user_id
+            )
         except DocumentValidationError:
             resolved_path = None
 
@@ -114,7 +117,7 @@ def render_source_document_actions(
 
     if show_page:
         pages = document_service.sqlite_manager.list_document_pages(
-            workspace_id, doc_record.id
+            workspace_id, doc_record.id, user_id=user_id
         )
         matching_page = next(
             (page for page in pages if page.page_number == page_number), None
@@ -137,17 +140,22 @@ def render_semantic_search_panel(
     document_service: DocumentService | None = None,
 ) -> None:
     """Render standalone semantic search UI separated from RAG generation."""
-    if status.workspace_id is None:
-        st.error("Active workspace is unavailable. Please restart the application.")
+    if status.workspace_id is None or status.user_id is None:
+        st.error("Authentication required. Please sign in to run Semantic Search.")
         return
 
     workspace_id = status.workspace_id
+    user_id = status.user_id
     service = _get_search_service(search_service)
     doc_service = _get_document_service(document_service)
 
     try:
-        searchable_docs = service.list_searchable_documents(workspace_id)
-        total_vectors = service.get_workspace_vector_count(workspace_id)
+        searchable_docs = service.list_searchable_documents(
+            workspace_id, user_id=user_id
+        )
+        total_vectors = service.get_workspace_vector_count(
+            workspace_id, user_id=user_id
+        )
     except Exception as exc:
         st.error(f"Could not inspect indexed documents for semantic search: {exc}")
         return
@@ -277,6 +285,7 @@ def render_semantic_search_panel(
                 result = service.search(
                     workspace_id=workspace_id,
                     query=query,
+                    user_id=user_id,
                     document_id=selected_doc_id,
                     top_k=int(top_k),
                     min_similarity=float(min_similarity),
@@ -326,6 +335,7 @@ def render_semantic_search_panel(
                     render_source_document_actions(
                         doc_service,
                         workspace_id=workspace_id,
+                        user_id=user_id,
                         document_id=match.document_id,
                         document_uid=match.document_uid,
                         filename=match.document_name,

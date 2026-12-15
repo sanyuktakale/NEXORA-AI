@@ -17,7 +17,9 @@ from streamlit.testing.v1 import AppTest
 
 from components.navigation import NAV_STATE_KEY
 from components.pages.ai_chat import CHAT_ERROR_KEY, CHAT_HISTORY_KEY
+from components.pages.auth import AUTH_SESSION_TOKEN_KEY
 from config.settings import PROJECT_ROOT, Settings, reset_settings_cache
+from database.sqlite_manager import SQLiteManager
 from services.ai_service import (
     DEFAULT_MAX_OUTPUT_TOKENS,
     DEFAULT_SYSTEM_INSTRUCTION,
@@ -29,6 +31,7 @@ from services.ai_service import (
     ChatMessage,
     try_answer_date_query,
 )
+from services.auth_service import AuthService
 from utils.helpers import (
     APP_TIMEZONE_NAME,
     get_current_date_context,
@@ -455,6 +458,14 @@ class TestDateContextAndQueries(unittest.TestCase):
 class TestAIChatStreamlitUI(unittest.TestCase):
     """Verify AI Chat page behavior in Streamlit AppTest."""
 
+    @staticmethod
+    def _auth_token(db_path: Path) -> str:
+        mgr = SQLiteManager(db_path)
+        mgr.initialize_database()
+        auth = AuthService(mgr)
+        auth.register_user("chatuser", "chat@example.com", "ChatPass123!")
+        return auth.login("chatuser", "ChatPass123!").token
+
     def test_ai_chat_missing_key_disables_input_and_shows_warning(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             db_path = Path(tmpdir) / "chat_missing_key.db"
@@ -470,7 +481,9 @@ class TestAIChatStreamlitUI(unittest.TestCase):
                 patch("config.settings.load_dotenv"),
             ):
                 reset_settings_cache()
+                token = self._auth_token(db_path)
                 app = AppTest.from_file(str(PROJECT_ROOT / "app.py"))
+                app.session_state[AUTH_SESSION_TOKEN_KEY] = token
                 app.session_state[NAV_STATE_KEY] = "AI Chat"
                 app.run(timeout=10)
 
@@ -501,7 +514,9 @@ class TestAIChatStreamlitUI(unittest.TestCase):
                     "services.ai_service.genai.Client",
                     return_value=fake_client,
                 ):
+                    token = self._auth_token(db_path)
                     app = AppTest.from_file(str(PROJECT_ROOT / "app.py"))
+                    app.session_state[AUTH_SESSION_TOKEN_KEY] = token
                     app.session_state[NAV_STATE_KEY] = "AI Chat"
                     app.run(timeout=10)
                     self.assertFalse(app.exception)
@@ -563,7 +578,9 @@ class TestAIChatStreamlitUI(unittest.TestCase):
                     "services.ai_service.genai.Client",
                     return_value=fake_client,
                 ):
+                    token = self._auth_token(db_path)
                     app = AppTest.from_file(str(PROJECT_ROOT / "app.py"))
+                    app.session_state[AUTH_SESSION_TOKEN_KEY] = token
                     app.session_state[NAV_STATE_KEY] = "AI Chat"
                     app.run(timeout=10)
                     self.assertFalse(app.exception)
@@ -607,7 +624,9 @@ class TestAIChatStreamlitUI(unittest.TestCase):
                     "services.ai_service.genai.Client",
                     return_value=fake_client,
                 ):
+                    token = self._auth_token(db_path)
                     app = AppTest.from_file(str(PROJECT_ROOT / "app.py"))
+                    app.session_state[AUTH_SESSION_TOKEN_KEY] = token
                     app.session_state[NAV_STATE_KEY] = "AI Chat"
                     app.run(timeout=10)
 
@@ -652,7 +671,9 @@ class TestAIChatStreamlitUI(unittest.TestCase):
                     "services.ai_service.genai.Client",
                     return_value=fake_client,
                 ):
+                    token = self._auth_token(db_path)
                     app = AppTest.from_file(str(PROJECT_ROOT / "app.py"))
+                    app.session_state[AUTH_SESSION_TOKEN_KEY] = token
                     app.session_state[NAV_STATE_KEY] = "AI Chat"
                     app.run(timeout=10)
 
@@ -688,7 +709,9 @@ class TestAIChatStreamlitUI(unittest.TestCase):
                     "services.ai_service.genai.Client",
                     return_value=fake_client,
                 ):
+                    token = self._auth_token(db_path)
                     app = AppTest.from_file(str(PROJECT_ROOT / "app.py"))
+                    app.session_state[AUTH_SESSION_TOKEN_KEY] = token
                     app.session_state[NAV_STATE_KEY] = "AI Chat"
                     app.run(timeout=10)
 

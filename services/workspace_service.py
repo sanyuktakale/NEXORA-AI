@@ -35,6 +35,11 @@ class WorkspaceStatus:
     workspace_created_at: str = "Not initialized"
     document_count: int = 0
     note_count: int = 0
+    user_id: int | None = None
+    username: str = ""
+    user_display_name: str = ""
+    auth_persistent_secret: bool = False
+    legacy_unclaimed_count: int = 0
 
 
 class WorkspaceService:
@@ -51,34 +56,83 @@ class WorkspaceService:
         ensure_directory(self.settings.data_dir / "documents")
         ensure_directory(self.settings.assets_dir)
 
-    def initialize_workspace(self) -> WorkspaceRecord:
-        """Prepare local directories, initialize SQLite, and ensure default workspace."""
+    def initialize_storage(self) -> None:
+        """Prepare local directories and initialize SQLite tables and migrations."""
         self.ensure_local_directories()
         self.sqlite_manager.initialize_database()
+
+    def ensure_user_workspace(
+        self, user_id: int, *, display_name: str = ""
+    ) -> WorkspaceRecord:
+        """Initialize storage and return the authenticated user's isolated workspace."""
+        self.initialize_storage()
+        workspace_name = (
+            f"{display_name.strip()}'s Workspace"
+            if display_name and display_name.strip()
+            else DEFAULT_WORKSPACE_NAME
+        )
+        return self.sqlite_manager.ensure_user_workspace(
+            user_id,
+            name=workspace_name,
+        )
+
+    def initialize_workspace(self) -> WorkspaceRecord:
+        """Prepare local directories, initialize SQLite, and ensure default workspace."""
+        self.initialize_storage()
         return self.sqlite_manager.ensure_default_workspace(
             name=DEFAULT_WORKSPACE_NAME,
             workspace_key=DEFAULT_WORKSPACE_KEY,
         )
 
-    def get_active_workspace(self) -> WorkspaceRecord | None:
-        """Return the persisted default workspace if the database is initialized."""
+    def get_active_workspace(
+        self, *, user_id: int | None = None
+    ) -> WorkspaceRecord | None:
+        """Return the persisted workspace for `user_id` (or default unowned workspace)."""
         if not self.settings.sqlite_db_path.exists():
             return None
+        if user_id is not None:
+            return self.sqlite_manager.get_workspace_by_key(
+                f"user_{int(user_id)}", user_id=user_id
+            )
         return self.sqlite_manager.get_workspace_by_key(DEFAULT_WORKSPACE_KEY)
 
-    def get_status(self) -> WorkspaceStatus:
-        """Build a safe status snapshot including persisted SQLite workspace metadata."""
+    def get_status(
+        self,
+        *,
+        user_id: int | None = None,
+        username: str = "",
+        display_name: str = "",
+        workspace_id: int | None = None,
+    ) -> WorkspaceStatus:
+        """Build a safe status snapshot scoped to `user_id` when authenticated."""
         workspace: WorkspaceRecord | None = None
         counts = {"documents": 0, "notes": 0}
+        legacy_total = 0
         sqlite_status = self.sqlite_manager.describe()
 
         if self.settings.sqlite_db_path.exists():
             try:
-                workspace = self.sqlite_manager.get_workspace_by_key(
-                    DEFAULT_WORKSPACE_KEY
-                )
-                if workspace is not None:
-                    counts = self.sqlite_manager.get_workspace_counts(workspace.id)
+                if user_id is not None:
+                    if workspace_id is not None:
+                        workspace = self.sqlite_manager.get_workspace_by_id(
+                            workspace_id, user_id=user_id
+                        )
+                    else:
+                        workspace = self.sqlite_manager.get_workspace_by_key(
+                            f"user_{int(user_id)}", user_id=user_id
+                        )
+                    if workspace is not None:
+                        counts = self.sqlite_manager.get_workspace_counts(
+                            workspace.id, user_id=user_id
+                        )
+                else:
+                    workspace = self.sqlite_manager.get_workspace_by_key(
+                        DEFAULT_WORKSPACE_KEY
+                    )
+                    if workspace is not None and workspace.user_id is None:
+                        counts = self.sqlite_manager.get_workspace_counts(workspace.id)
+                legacy_counts = self.sqlite_manager.count_unclaimed_legacy_records()
+                legacy_total = legacy_counts.get("notes", 0) + legacy_counts.get("documents", 0)
             except DatabaseError as exc:
                 sqlite_status = {
                     **sqlite_status,
@@ -104,4 +158,9 @@ class WorkspaceService:
             ),
             document_count=counts["documents"],
             note_count=counts["notes"],
+            user_id=user_id,
+            username=username,
+            user_display_name=display_name,
+            auth_persistent_secret=self.settings.has_auth_secret,
+            legacy_unclaimed_count=legacy_total,
         )

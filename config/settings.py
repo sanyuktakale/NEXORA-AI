@@ -31,6 +31,7 @@ DEFAULT_GNANI_STT_URL = "https://api.vachana.ai/stt/v3"
 DEFAULT_GNANI_MODEL = "prisma-v3.0"
 DEFAULT_GNANI_LANGUAGE = "indic-auto"
 DEFAULT_GNANI_TIMEOUT_SECONDS = 30
+DEFAULT_AUTH_SESSION_TTL_SECONDS = 12 * 60 * 60
 
 # Resolve the repository root from `config/settings.py` -> `NEXORA-AI/`.
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
@@ -67,9 +68,11 @@ class Settings:
     gnani_model: str = DEFAULT_GNANI_MODEL
     gnani_language: str = DEFAULT_GNANI_LANGUAGE
     gnani_timeout_seconds: int = DEFAULT_GNANI_TIMEOUT_SECONDS
+    auth_session_ttl_seconds: int = DEFAULT_AUTH_SESSION_TTL_SECONDS
     # `repr=False` prevents accidental secret leakage in logs or tracebacks.
     gemini_api_key: str = field(default="", repr=False)
     gnani_api_key: str = field(default="", repr=False)
+    auth_secret_key: str = field(default="", repr=False)
 
     @property
     def has_gemini_key(self) -> bool:
@@ -80,6 +83,11 @@ class Settings:
     def has_gnani_key(self) -> bool:
         """Return True when a non-empty Gnani API key is configured."""
         return bool(self.gnani_api_key.strip())
+
+    @property
+    def has_auth_secret(self) -> bool:
+        """Return True when a persistent `AUTH_SECRET_KEY` is configured."""
+        return bool(self.auth_secret_key.strip())
 
     def safe_summary(self) -> dict[str, str | int]:
         """Return non-sensitive configuration metadata suitable for UI display."""
@@ -99,6 +107,8 @@ class Settings:
             "gnani_model": self.gnani_model,
             "gnani_language": self.gnani_language,
             "gnani_timeout_seconds": self.gnani_timeout_seconds,
+            "auth_session_ttl_seconds": self.auth_session_ttl_seconds,
+            "auth_secret_key": mask_secret(self.auth_secret_key),
             "gemini_api_key": mask_secret(self.gemini_api_key),
             "gnani_api_key": mask_secret(self.gnani_api_key),
         }
@@ -144,6 +154,12 @@ class Settings:
             minimum=5,
             maximum=120,
         )
+        auth_session_ttl_seconds = parse_positive_int(
+            os.getenv("AUTH_SESSION_TTL_SECONDS"),
+            DEFAULT_AUTH_SESSION_TTL_SECONDS,
+            minimum=300,
+            maximum=7 * 24 * 60 * 60,
+        )
 
         return cls(
             app_name=(os.getenv("APP_NAME") or "").strip() or "NEXORA AI",
@@ -172,8 +188,10 @@ class Settings:
             gnani_language=(os.getenv("GNANI_LANGUAGE") or "").strip()
             or DEFAULT_GNANI_LANGUAGE,
             gnani_timeout_seconds=gnani_timeout_seconds,
+            auth_session_ttl_seconds=auth_session_ttl_seconds,
             gemini_api_key=(os.getenv("GEMINI_API_KEY") or "").strip(),
             gnani_api_key=(os.getenv("GNANI_API_KEY") or "").strip(),
+            auth_secret_key=(os.getenv("AUTH_SECRET_KEY") or "").strip(),
         )
 
 

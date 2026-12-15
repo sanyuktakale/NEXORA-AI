@@ -83,19 +83,26 @@ class VectorIndexingService:
         """Return the configured ChromaDB manager."""
         return self._vector_store
 
-    def get_total_indexed_chunks(self, workspace_id: int) -> int:
+    def get_total_indexed_chunks(
+        self, workspace_id: int, *, user_id: int | None = None
+    ) -> int:
         """Return total indexed vector chunks recorded in SQLite for `workspace_id`."""
-        return self._sqlite_manager.get_total_indexed_chunks(workspace_id)
+        return self._sqlite_manager.get_total_indexed_chunks(
+            workspace_id, user_id=user_id
+        )
 
     def list_document_vectors(
         self,
         workspace_id: int,
         document_id: int,
         *,
+        user_id: int | None = None,
         include_embeddings: bool = False,
     ) -> list[StoredVectorRecord]:
         """List stored vector records from ChromaDB for a workspace document."""
-        document = self._sqlite_manager.get_document_by_id(workspace_id, document_id)
+        document = self._sqlite_manager.get_document_by_id(
+            workspace_id, document_id, user_id=user_id
+        )
         if document is None:
             raise IndexingError(
                 "The selected document was not found in the active workspace."
@@ -103,17 +110,23 @@ class VectorIndexingService:
         return self._vector_store.list_document_vectors(
             workspace_id,
             document.document_uid,
+            user_id=user_id,
             include_embeddings=include_embeddings,
         )
 
-    def delete_document_vectors(self, workspace_id: int, document_id: int) -> int:
+    def delete_document_vectors(
+        self, workspace_id: int, document_id: int, *, user_id: int | None = None
+    ) -> int:
         """Delete a document's vectors from ChromaDB and reset SQLite indexing status."""
-        document = self._sqlite_manager.get_document_by_id(workspace_id, document_id)
+        document = self._sqlite_manager.get_document_by_id(
+            workspace_id, document_id, user_id=user_id
+        )
         if document is None:
             return 0
         deleted_count = self._vector_store.delete_document_vectors(
             workspace_id,
             document.document_uid,
+            user_id=user_id,
         )
         self._sqlite_manager.save_document_indexing_status(
             workspace_id,
@@ -124,6 +137,7 @@ class VectorIndexingService:
             embedding_model="",
             indexing_error="",
             indexed_at="",
+            user_id=user_id,
         )
         return deleted_count
 
@@ -132,12 +146,15 @@ class VectorIndexingService:
         workspace_id: int,
         document: DocumentRecord,
         error_message: str,
+        *,
+        user_id: int | None = None,
     ) -> IndexingResult:
         existing_count = 0
         try:
             existing_count = self._vector_store.count_document_vectors(
                 workspace_id,
                 document.document_uid,
+                user_id=user_id,
             )
         except VectorStoreError:
             existing_count = document.vector_chunk_count
@@ -150,6 +167,7 @@ class VectorIndexingService:
             indexed_hash=document.indexed_hash,
             embedding_model=self._embedding_service.model_name,
             indexing_error=error_message,
+            user_id=user_id,
         )
         final_doc = updated if updated is not None else document
         return IndexingResult(
@@ -168,10 +186,13 @@ class VectorIndexingService:
         workspace_id: int,
         document_id: int,
         *,
+        user_id: int | None = None,
         force: bool = False,
     ) -> IndexingResult:
         """Chunk extracted SQLite pages, generate embeddings, and store them in ChromaDB."""
-        document = self._sqlite_manager.get_document_by_id(workspace_id, document_id)
+        document = self._sqlite_manager.get_document_by_id(
+            workspace_id, document_id, user_id=user_id
+        )
         if document is None:
             raise IndexingError(
                 "The selected document was not found in the active workspace."
@@ -182,7 +203,9 @@ class VectorIndexingService:
                 "Run PDF processing first."
             )
 
-        pages = self._sqlite_manager.list_document_pages(workspace_id, document_id)
+        pages = self._sqlite_manager.list_document_pages(
+            workspace_id, document_id, user_id=user_id
+        )
         if not pages:
             raise IndexingError(
                 "No extracted page text was found for this document in SQLite."
@@ -205,10 +228,13 @@ class VectorIndexingService:
                 stored_vectors = self._vector_store.list_document_vectors(
                     workspace_id,
                     document.document_uid,
+                    user_id=user_id,
                     include_embeddings=False,
                 )
             except VectorStoreError as exc:
-                return self._record_indexing_failure(workspace_id, document, str(exc))
+                return self._record_indexing_failure(
+                    workspace_id, document, str(exc), user_id=user_id
+                )
 
             if stored_vectors:
                 dimension = stored_vectors[0].embedding_dimension
@@ -247,7 +273,9 @@ class VectorIndexingService:
                 document.document_uid,
                 type(exc).__name__,
             )
-            return self._record_indexing_failure(workspace_id, document, str(exc))
+            return self._record_indexing_failure(
+                workspace_id, document, str(exc), user_id=user_id
+            )
         except DatabaseError:
             raise
 
@@ -260,6 +288,7 @@ class VectorIndexingService:
             indexed_hash=content_hash,
             embedding_model=model_name,
             indexing_error="",
+            user_id=user_id,
         )
         final_doc = updated_doc if updated_doc is not None else document
 

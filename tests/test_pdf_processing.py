@@ -15,8 +15,10 @@ from pypdf.generic import DecodedStreamObject, DictionaryObject, NameObject
 from streamlit.testing.v1 import AppTest
 
 from components.navigation import NAV_STATE_KEY
+from components.pages.auth import AUTH_SESSION_TOKEN_KEY
 from config.settings import Settings, reset_settings_cache
 from database.sqlite_manager import SQLiteManager
+from services.auth_service import AuthService
 from services.document_service import DocumentService
 from services.pdf_service import (
     MAX_PDF_PAGES,
@@ -330,7 +332,11 @@ class PDFProcessingServiceTests(unittest.TestCase):
                 reset_settings_cache()
                 settings = Settings.from_env(env_file=Path("/nonexistent/.env"))
                 ws_svc = WorkspaceService(settings)
-                ws = ws_svc.initialize_workspace()
+                ws_svc.initialize_storage()
+                auth_svc = AuthService(ws_svc.sqlite_manager, session_secret=settings.auth_secret_key)
+                user = auth_svc.register_user("pdfuser", "pdf@example.com", "PdfPass123!")
+                ws = ws_svc.ensure_user_workspace(user.id, display_name=user.display_name)
+                token = auth_svc.login("pdfuser", "PdfPass123!").token
                 doc_svc = DocumentService(
                     ws_svc.sqlite_manager, settings.data_dir / "documents"
                 )
@@ -338,12 +344,14 @@ class PDFProcessingServiceTests(unittest.TestCase):
                     ws.id,
                     "ui_sample.pdf",
                     _build_text_pdf_bytes([["AppTest Page 1 Content"]]),
+                    user_id=user.id,
                 )
                 txt_doc = doc_svc.upload_document(
-                    ws.id, "readme.txt", b"Text file stays unprocessed"
+                    ws.id, "readme.txt", b"Text file stays unprocessed", user_id=user.id
                 )
 
                 app_test = AppTest.from_file(str(repo_root / "app.py"))
+                app_test.session_state[AUTH_SESSION_TOKEN_KEY] = token
                 app_test.session_state[NAV_STATE_KEY] = "My Documents"
                 app_test.run(timeout=10)
                 self.assertEqual(len(app_test.exception), 0)

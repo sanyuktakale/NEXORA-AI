@@ -27,21 +27,32 @@ def render_home_page(status: WorkspaceStatus) -> None:
             "Organize your documents, capture personal notes, chat with Gemini, "
             "run standalone semantic search, ask document-grounded RAG questions, "
             "transcribe voice prompts with Gnani Prisma, and run 6 Gemini "
-            "productivity tools or a controlled AI Agent inside your local "
-            "knowledge workspace. SQLite persistence, Notes CRUD, PDF/TXT uploads, "
-            "PDF extraction, ChromaDB vector indexing, Semantic Search, RAG Q&A "
-            "with verified citations, Gnani STT Voice Assistant, AI Productivity "
-            "Tools, and the Controlled AI Agent are active; "
-            "OCR for scanned PDFs remains scheduled for upcoming cycles."
+            "productivity tools or a controlled AI Agent inside your private, "
+            "user-isolated NEXORA workspace. Authenticated sessions, scrypt "
+            "password hashing, SQLite/ChromaDB user isolation, Notes CRUD, PDF/TXT "
+            "uploads, PDF extraction, Semantic Search, RAG Q&A with verified "
+            "citations, Gnani STT Voice Assistant, AI Productivity Tools, and the "
+            "Controlled AI Agent are active; OCR for scanned PDFs remains scheduled "
+            "for upcoming cycles."
         )
         workspace_id_label = (
             str(status.workspace_id) if status.workspace_id is not None else "Pending"
         )
+        user_label = (
+            f" | User: `@{status.username}` (#{status.user_id})"
+            if status.username
+            else ""
+        )
         st.caption(
             f"Active Workspace: **{status.workspace_name}** | "
-            f"ID: `{workspace_id_label}` | "
+            f"ID: `{workspace_id_label}`{user_label} | "
             f"Created: `{status.workspace_created_at}`"
         )
+        if status.legacy_unclaimed_count > 0:
+            st.caption(
+                f"Quarantined pre-auth legacy records (`user_id IS NULL`): "
+                f"{status.legacy_unclaimed_count} (hidden from private user workspaces)."
+            )
         quick_cols = st.columns(4)
         quick_targets = (
             ("Open AI Chat", "AI Chat"),

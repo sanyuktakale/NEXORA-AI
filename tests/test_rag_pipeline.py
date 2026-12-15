@@ -17,10 +17,12 @@ from pypdf.generic import DecodedStreamObject, DictionaryObject, NameObject
 from streamlit.testing.v1 import AppTest
 
 from components.navigation import NAV_STATE_KEY
+from components.pages.auth import AUTH_SESSION_TOKEN_KEY
 from config.settings import PROJECT_ROOT, Settings, reset_settings_cache
 from database.sqlite_manager import SQLiteManager
 from database.vector_store import VectorStoreError, VectorStoreManager
 from services.ai_service import AIConfigurationError, AIProviderError, AIService
+from services.auth_service import AuthService
 from services.chunking_service import TextChunker
 from services.document_service import DocumentService
 from services.embedding_service import DEFAULT_EMBEDDING_DIMENSION, DEFAULT_EMBEDDING_MODEL, EmbeddingService
@@ -536,7 +538,11 @@ class TestRAGPipeline(unittest.TestCase):
                 gemini_api_key="test-ui-key-abc",
             )
             ws_svc = WorkspaceService(settings)
-            ws = ws_svc.initialize_workspace()
+            ws_svc.initialize_storage()
+            auth_svc = AuthService(ws_svc.sqlite_manager, session_secret=settings.auth_secret_key)
+            user = auth_svc.register_user("raguser1", "rag1@example.com", "RagPass123!")
+            ws = ws_svc.ensure_user_workspace(user.id, display_name=user.display_name)
+            token = auth_svc.login("raguser1", "RagPass123!").token
             doc_svc = DocumentService(
                 ws_svc.sqlite_manager,
                 settings.data_dir / "documents",
@@ -549,14 +555,16 @@ class TestRAGPipeline(unittest.TestCase):
                 TextChunker(chunk_size=140, chunk_overlap=25),
                 EmbeddingService(model_name=DEFAULT_EMBEDDING_MODEL, model=fake_embed_model),
             )
-            doc = self._upload_process_index(
+            pdf_doc = doc_svc.upload_document(
                 ws.id,
-                doc_svc,
-                pdf_svc,
-                idx_svc,
                 "workspace.pdf",
-                ["SQLite stores workspace metadata reliably across restarts."],
+                _build_pdf_bytes(["SQLite stores workspace metadata reliably across restarts."]),
+                user_id=user.id,
             )
+            pdf_svc.process_document(ws.id, pdf_doc.id, user_id=user.id)
+            idx_svc.index_document(ws.id, pdf_doc.id, user_id=user.id)
+            doc = ws_svc.sqlite_manager.get_document_by_id(ws.id, pdf_doc.id, user_id=user.id)
+            assert doc is not None
 
             fake_client = SimpleNamespace(models=models)
             with patch("config.settings.get_settings", return_value=settings), patch(
@@ -568,6 +576,7 @@ class TestRAGPipeline(unittest.TestCase):
             ):
                 reset_settings_cache()
                 app = AppTest.from_file(str(PROJECT_ROOT / "app.py"))
+                app.session_state[AUTH_SESSION_TOKEN_KEY] = token
                 app.session_state[NAV_STATE_KEY] = "Ask My Documents"
                 app = app.run(timeout=15)
                 self.assertFalse(app.exception)
@@ -645,7 +654,11 @@ class TestRAGPipeline(unittest.TestCase):
                 gemini_api_key="test-ui-key-seq",
             )
             ws_svc = WorkspaceService(settings)
-            ws = ws_svc.initialize_workspace()
+            ws_svc.initialize_storage()
+            auth_svc = AuthService(ws_svc.sqlite_manager, session_secret=settings.auth_secret_key)
+            user = auth_svc.register_user("raguser2", "rag2@example.com", "RagPass123!")
+            ws = ws_svc.ensure_user_workspace(user.id, display_name=user.display_name)
+            token = auth_svc.login("raguser2", "RagPass123!").token
             doc_svc = DocumentService(
                 ws_svc.sqlite_manager,
                 settings.data_dir / "documents",
@@ -658,14 +671,16 @@ class TestRAGPipeline(unittest.TestCase):
                 TextChunker(chunk_size=140, chunk_overlap=25),
                 EmbeddingService(model_name=DEFAULT_EMBEDDING_MODEL, model=fake_embed_model),
             )
-            doc = self._upload_process_index(
+            pdf_doc = doc_svc.upload_document(
                 ws.id,
-                doc_svc,
-                pdf_svc,
-                idx_svc,
                 "seq_guide.pdf",
-                ["SQLite stores workspace state reliably."],
+                _build_pdf_bytes(["SQLite stores workspace state reliably."]),
+                user_id=user.id,
             )
+            pdf_svc.process_document(ws.id, pdf_doc.id, user_id=user.id)
+            idx_svc.index_document(ws.id, pdf_doc.id, user_id=user.id)
+            doc = ws_svc.sqlite_manager.get_document_by_id(ws.id, pdf_doc.id, user_id=user.id)
+            assert doc is not None
             fake_client = SimpleNamespace(models=sequenced_models)
             saved_chat = [{"role": "user", "content": "Preserve me"}]
 
@@ -678,6 +693,7 @@ class TestRAGPipeline(unittest.TestCase):
             ):
                 reset_settings_cache()
                 app = AppTest.from_file(str(PROJECT_ROOT / "app.py"))
+                app.session_state[AUTH_SESSION_TOKEN_KEY] = token
                 app.session_state[NAV_STATE_KEY] = "Ask My Documents"
                 app.session_state["nexora_ai_chat_history"] = list(saved_chat)
                 app = app.run(timeout=15)
@@ -769,7 +785,11 @@ class TestRAGPipeline(unittest.TestCase):
                 gemini_api_key="",
             )
             ws_svc = WorkspaceService(settings)
-            ws = ws_svc.initialize_workspace()
+            ws_svc.initialize_storage()
+            auth_svc = AuthService(ws_svc.sqlite_manager, session_secret=settings.auth_secret_key)
+            user = auth_svc.register_user("raguser3", "rag3@example.com", "RagPass123!")
+            ws = ws_svc.ensure_user_workspace(user.id, display_name=user.display_name)
+            token = auth_svc.login("raguser3", "RagPass123!").token
             doc_svc = DocumentService(
                 ws_svc.sqlite_manager,
                 settings.data_dir / "documents",
@@ -782,14 +802,16 @@ class TestRAGPipeline(unittest.TestCase):
                 TextChunker(chunk_size=140, chunk_overlap=25),
                 EmbeddingService(model_name=DEFAULT_EMBEDDING_MODEL, model=fake_embed_model),
             )
-            doc = self._upload_process_index(
+            pdf_doc = doc_svc.upload_document(
                 ws.id,
-                doc_svc,
-                pdf_svc,
-                idx_svc,
                 "stale_check.pdf",
-                ["SQLite stores workspace state reliably."],
+                _build_pdf_bytes(["SQLite stores workspace state reliably."]),
+                user_id=user.id,
             )
+            pdf_svc.process_document(ws.id, pdf_doc.id, user_id=user.id)
+            idx_svc.index_document(ws.id, pdf_doc.id, user_id=user.id)
+            doc = ws_svc.sqlite_manager.get_document_by_id(ws.id, pdf_doc.id, user_id=user.id)
+            assert doc is not None
             # Mark vectors stale via updated extraction so warning logic is exercised.
             ws_svc.sqlite_manager.save_document_extraction(
                 workspace_id=ws.id,
@@ -798,6 +820,7 @@ class TestRAGPipeline(unittest.TestCase):
                 processed_hash="updated_hash",
                 pages=[(1, "SQLite updated text.")],
                 total_page_count=1,
+                user_id=user.id,
             )
             # Also simulate mismatched stored embedding model metadata.
             ws_svc.sqlite_manager.save_document_indexing_status(
@@ -807,6 +830,7 @@ class TestRAGPipeline(unittest.TestCase):
                 vector_chunk_count=doc.vector_chunk_count,
                 indexed_hash=doc.indexed_hash,
                 embedding_model="legacy-other-model",
+                user_id=user.id,
             )
 
             with patch("config.settings.get_settings", return_value=settings), patch(
@@ -816,6 +840,7 @@ class TestRAGPipeline(unittest.TestCase):
             ):
                 reset_settings_cache()
                 app = AppTest.from_file(str(PROJECT_ROOT / "app.py"))
+                app.session_state[AUTH_SESSION_TOKEN_KEY] = token
                 app.session_state[NAV_STATE_KEY] = "Ask My Documents"
                 # Seed a stale previous RAGResult to confirm missing-key submission clears it.
                 app.session_state["nexora_rag_last_result"] = RAGResult(

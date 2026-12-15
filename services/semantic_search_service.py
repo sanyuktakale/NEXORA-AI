@@ -141,22 +141,26 @@ class SemanticSearchService:
         """Return the shared embedding model identifier."""
         return self._embedding_service.model_name
 
-    def list_searchable_documents(self, workspace_id: int) -> list[DocumentRecord]:
+    def list_searchable_documents(
+        self, workspace_id: int, *, user_id: int | None = None
+    ) -> list[DocumentRecord]:
         """Return documents in `workspace_id` that currently have ChromaDB vectors."""
         if not isinstance(workspace_id, int) or workspace_id <= 0:
             return []
-        docs = self._sqlite_manager.list_documents(workspace_id)
+        docs = self._sqlite_manager.list_documents(workspace_id, user_id=user_id)
         return [
             doc
             for doc in docs
             if doc.vector_status in {"indexed", "stale"} and doc.vector_chunk_count > 0
         ]
 
-    def get_workspace_vector_count(self, workspace_id: int) -> int:
+    def get_workspace_vector_count(
+        self, workspace_id: int, *, user_id: int | None = None
+    ) -> int:
         """Return total ChromaDB vectors stored in `workspace_id`."""
         if not isinstance(workspace_id, int) or workspace_id <= 0:
             return 0
-        return self._vector_store.count_workspace_vectors(workspace_id)
+        return self._vector_store.count_workspace_vectors(workspace_id, user_id=user_id)
 
     def _empty_result(
         self,
@@ -191,6 +195,7 @@ class SemanticSearchService:
         workspace_id: int,
         query: str,
         *,
+        user_id: int | None = None,
         document_id: int | None = None,
         document_ids: Sequence[int] | None = None,
         top_k: int | None = None,
@@ -236,6 +241,7 @@ class SemanticSearchService:
             self._sqlite_manager,
             self._vector_store,
             workspace_id,
+            user_id=user_id,
             document_id=document_id,
             document_ids=document_ids,
             validation_error_cls=SearchValidationError,
@@ -263,6 +269,7 @@ class SemanticSearchService:
             retrieved = self._vector_store.query_similar_chunks(
                 query_embedding,
                 workspace_id=workspace_id,
+                user_id=user_id,
                 top_k=effective_top_k,
                 document_uids=(
                     scope.scoped_document_uids if scope.scope_type == "document" else None
@@ -298,6 +305,8 @@ class SemanticSearchService:
             ):
                 continue
             doc_record = scope.documents_by_uid.get(candidate.document_uid)
+            if user_id is not None and doc_record is None:
+                continue
             doc_name = doc_record.filename if doc_record is not None else candidate.filename
             doc_id = doc_record.id if doc_record is not None else candidate.document_id
             vector_status = doc_record.vector_status if doc_record is not None else "indexed"

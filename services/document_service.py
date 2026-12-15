@@ -120,10 +120,16 @@ class DocumentService:
         workspace_id: int,
         raw_filename: str,
         content: bytes,
+        *,
+        user_id: int | None = None,
     ) -> DocumentRecord:
         """Validate, store uniquely on disk, and record document metadata in SQLite."""
         if workspace_id <= 0:
             raise DocumentValidationError("A valid workspace ID is required.")
+        if user_id is not None:
+            ws = self.sqlite_manager.get_workspace_by_id(workspace_id, user_id=user_id)
+            if ws is None:
+                raise DocumentValidationError("Workspace access denied or workspace not found.")
 
         safe_filename, file_type = self.validate_filename(raw_filename)
         size_bytes = self.validate_file_bytes(content)
@@ -152,27 +158,41 @@ class DocumentService:
                 file_path=relative_ref,
                 file_size_bytes=size_bytes,
                 status="uploaded",
+                user_id=user_id,
             )
         except Exception:
             target_path.unlink(missing_ok=True)
             raise
 
-    def list_documents(self, workspace_id: int) -> list[DocumentRecord]:
-        """List all documents registered for `workspace_id`."""
+    def list_documents(
+        self, workspace_id: int, *, user_id: int | None = None
+    ) -> list[DocumentRecord]:
+        """List all documents registered for `workspace_id` and `user_id`."""
         if workspace_id <= 0:
             raise DocumentValidationError("A valid workspace ID is required.")
-        return self.sqlite_manager.list_documents(workspace_id)
+        return self.sqlite_manager.list_documents(workspace_id, user_id=user_id)
 
     def get_document(
-        self, workspace_id: int, document_id: int
+        self, workspace_id: int, document_id: int, *, user_id: int | None = None
     ) -> DocumentRecord | None:
-        """Fetch metadata for one document in `workspace_id`."""
+        """Fetch metadata for one document in `workspace_id` enforcing ownership."""
         if workspace_id <= 0 or document_id <= 0:
             return None
-        return self.sqlite_manager.get_document_by_id(workspace_id, document_id)
+        return self.sqlite_manager.get_document_by_id(
+            workspace_id, document_id, user_id=user_id
+        )
 
-    def resolve_document_path(self, document: DocumentRecord) -> Path:
-        """Resolve a stored document's disk path and verify it stays inside `storage_root`."""
+    def resolve_document_path(
+        self,
+        document: DocumentRecord,
+        *,
+        user_id: int | None = None,
+    ) -> Path:
+        """Resolve a stored document's disk path and verify ownership + containment."""
+        if user_id is not None and document.user_id != user_id:
+            raise DocumentValidationError(
+                "Document access denied: this file does not belong to the active user."
+            )
         storage_base = self.storage_root.resolve()
         candidate = (storage_base / document.file_path).resolve()
         if not candidate.is_relative_to(storage_base):
@@ -181,20 +201,24 @@ class DocumentService:
             )
         return candidate
 
-    def delete_document(self, workspace_id: int, document_id: int) -> bool:
+    def delete_document(
+        self, workspace_id: int, document_id: int, *, user_id: int | None = None
+    ) -> bool:
         """Delete a document's SQLite metadata and local stored file safely."""
         if workspace_id <= 0 or document_id <= 0:
             raise DocumentValidationError("A valid workspace and document ID are required.")
 
-        document = self.sqlite_manager.get_document_by_id(workspace_id, document_id)
+        document = self.sqlite_manager.get_document_by_id(
+            workspace_id, document_id, user_id=user_id
+        )
         if document is None:
             return False
 
-        target_path = self.resolve_document_path(document)
+        target_path = self.resolve_document_path(document, user_id=user_id)
         if self.vector_store is not None:
             try:
                 self.vector_store.delete_document_vectors(
-                    workspace_id, document.document_uid
+                    workspace_id, document.document_uid, user_id=user_id
                 )
             except VectorStoreError as exc:
                 LOGGER.warning(
@@ -202,7 +226,9 @@ class DocumentService:
                     document.document_uid,
                     exc,
                 )
-        deleted = self.sqlite_manager.delete_document(workspace_id, document_id)
+        deleted = self.sqlite_manager.delete_document(
+            workspace_id, document_id, user_id=user_id
+        )
         if deleted:
             try:
                 target_path.unlink(missing_ok=True)

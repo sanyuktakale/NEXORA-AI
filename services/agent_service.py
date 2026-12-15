@@ -512,6 +512,7 @@ class AgentService:
         args: dict[str, Any],
         *,
         workspace_id: int | None,
+        user_id: int | None = None,
     ) -> tuple[dict[str, Any], list[dict[str, Any]], bool, str]:
         """Run one validated internal tool using existing NEXORA services."""
         if tool_name == "summarize_text":
@@ -570,11 +571,16 @@ class AgentService:
             if workspace_id is None or workspace_id <= 0:
                 raise RuntimeError("No active workspace ID is available for document search.")
 
+            search_kwargs: dict[str, Any] = {
+                "top_k": args.get("top_k", DEFAULT_AGENT_SEARCH_TOP_K),
+                "document_id": args.get("document_id"),
+            }
+            if user_id is not None:
+                search_kwargs["user_id"] = user_id
             search_res = self._search_service.search(
                 workspace_id,
                 args["query"],
-                top_k=args.get("top_k", DEFAULT_AGENT_SEARCH_TOP_K),
-                document_id=args.get("document_id"),
+                **search_kwargs,
             )
             sanitized_matches: list[dict[str, Any]] = []
             any_injection = False
@@ -638,6 +644,7 @@ class AgentService:
         request: str,
         *,
         workspace_id: int | None = None,
+        user_id: int | None = None,
         confirmed_tools: Sequence[str] = (),
         on_status: Callable[[str], None] | None = None,
     ) -> AgentResponse:
@@ -798,6 +805,7 @@ class AgentService:
                         spec.name,
                         valid_args,
                         workspace_id=workspace_id,
+                        user_id=user_id,
                     )
                 )
             except (

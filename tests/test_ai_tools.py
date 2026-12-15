@@ -15,17 +15,20 @@ from google.genai import errors as genai_errors
 from streamlit.testing.v1 import AppTest
 
 from components.navigation import NAV_STATE_KEY
+from components.pages.auth import AUTH_SESSION_TOKEN_KEY
 from components.pages.ai_tools import (
     _edit_state_key,
     _error_state_key,
     _result_state_key,
 )
 from config.settings import PROJECT_ROOT, Settings, reset_settings_cache
+from database.sqlite_manager import SQLiteManager
 from services.ai_service import (
     AIConfigurationError,
     AIProviderError,
     AIService,
 )
+from services.auth_service import AuthService
 from services.ai_tools_service import (
     AI_TOOL_KEYS,
     AI_TOOL_SPECS,
@@ -322,12 +325,22 @@ class TestAIToolsStreamlitUI(unittest.TestCase):
             env["GEMINI_API_KEY"] = gemini_key
         return env
 
+    @staticmethod
+    def _auth_token(env: dict[str, str]) -> str:
+        mgr = SQLiteManager(Path(env["SQLITE_DB_PATH"]))
+        mgr.initialize_database()
+        auth = AuthService(mgr)
+        auth.register_user("toolsuser", "tools@example.com", "ToolsPass123!")
+        return auth.login("toolsuser", "ToolsPass123!").token
+
     def test_missing_api_key_displays_warning_and_disables_all_tool_buttons(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             env = self._isolated_env(tmpdir, gemini_key="")
             with patch.dict(os.environ, env, clear=True), patch("config.settings.load_dotenv"):
                 reset_settings_cache()
+                token = self._auth_token(env)
                 at = AppTest.from_file(str(PROJECT_ROOT / "app.py"))
+                at.session_state[AUTH_SESSION_TOKEN_KEY] = token
                 at.session_state[NAV_STATE_KEY] = "AI Tools"
                 at.run(timeout=10)
                 self.assertFalse(at.exception)
@@ -378,7 +391,9 @@ class TestAIToolsStreamlitUI(unittest.TestCase):
                 ),
             ):
                 reset_settings_cache()
+                token = self._auth_token(env)
                 at = AppTest.from_file(str(PROJECT_ROOT / "app.py"))
+                at.session_state[AUTH_SESSION_TOKEN_KEY] = token
                 at.session_state[NAV_STATE_KEY] = "AI Tools"
                 at.run(timeout=10)
                 self.assertFalse(at.exception)
@@ -456,7 +471,9 @@ class TestAIToolsStreamlitUI(unittest.TestCase):
                 ),
             ):
                 reset_settings_cache()
+                token = self._auth_token(env)
                 at = AppTest.from_file(str(PROJECT_ROOT / "app.py"))
+                at.session_state[AUTH_SESSION_TOKEN_KEY] = token
                 at.session_state[NAV_STATE_KEY] = "AI Tools"
                 at.run(timeout=10)
 
@@ -518,7 +535,9 @@ class TestAIToolsStreamlitUI(unittest.TestCase):
                 ),
             ):
                 reset_settings_cache()
+                token = self._auth_token(env)
                 at = AppTest.from_file(str(PROJECT_ROOT / "app.py"))
+                at.session_state[AUTH_SESSION_TOKEN_KEY] = token
                 at.session_state[NAV_STATE_KEY] = "AI Tools"
                 at.run(timeout=10)
 

@@ -4,7 +4,7 @@
 
 NEXORA AI is a beginner-friendly Python and Streamlit project designed to become a personal knowledge workspace where you can organize notes and documents and query them using AI in future cycles.
 
-> **Current status (Cycle 13):** Streamlit dashboard, 7-section sidebar navigation, persistent local SQLite storage (`data/nexora.db`), Notes CRUD, safe PDF/TXT document uploads (`data/documents/`), page-by-page PDF text extraction (`pypdf`), overlapping text chunking, local `sentence-transformers` embeddings (`all-MiniLM-L6-v2`), persistent ChromaDB vector storage (`chroma_db/`), standalone **Semantic Search** (`services/semantic_search_service.py`), document-grounded **Ask My Documents** RAG Q&A (`services/rag_service.py`) with verified chunk citations, general Gemini **AI Chat** (`google-genai`), **Voice Assistant** powered by Gnani Prisma STT (`services/speech_service.py`), **AI Productivity Tools** (`services/ai_tools_service.py`), and a **Controlled AI Agent** (`services/agent_service.py`) with strict tool-schema validation and execution limits are active. OCR for scanned PDFs remains scheduled for future cycles.
+> **Current status (Cycle 14):** Streamlit dashboard, scrypt + HMAC-SHA256 user authentication and session gating (`services/auth_service.py`), per-user SQLite & ChromaDB data isolation (`workspaces`, `notes`, `documents`, `document_pages`), 7-section sidebar navigation, Notes CRUD, safe PDF/TXT document uploads (`data/documents/`), page-by-page PDF text extraction (`pypdf`), overlapping text chunking, local `sentence-transformers` embeddings (`all-MiniLM-L6-v2`), persistent ChromaDB vector storage (`chroma_db/`), standalone **Semantic Search**, document-grounded **Ask My Documents** RAG Q&A with verified chunk citations, general Gemini **AI Chat**, **Voice Assistant** powered by Gnani Prisma STT, **AI Productivity Tools**, and the **Controlled AI Agent** are active. OCR for scanned PDFs remains scheduled for future cycles.
 
 ## Purpose
 
@@ -23,7 +23,8 @@ The goal of NEXORA AI is to build a clean, modular personal knowledge assistant 
 11. Integrate **Voice Assistant** via Gnani Prisma REST STT (`SpeechService`) with audio validation, editable transcription review, Gemini Chat / RAG routing, and text-input fallback (Cycle 11).
 12. Add the **AI Productivity Tools** suite (`AIToolsService`) reusing the shared Gemini `AIService` client for Text Summarizer, Email Generator, Grammar & Writing Improver, Action-Item Extractor, Meeting Notes Generator, and Content Rewriter (Cycle 12).
 13. Add a **Controlled AI Agent** (`AgentService`) capable of selecting from an explicit allowlist of safe internal tools (`summarize_text`, `improve_grammar`, `extract_action_items`, `search_documents`) with strict schema validation, per-request call limits, and prompt-injection sanitization (Cycle 13).
-14. Gradually add OCR for scanned PDFs in a later cycle.
+14. Add user authentication (`AuthService`), salted `scrypt` password hashing, HMAC-SHA256 DB session validation, unauthenticated access gating, safe pre-authentication SQLite migration (quarantining legacy `user_id IS NULL` records), and per-user SQLite/file/ChromaDB data isolation (Cycle 14).
+15. Gradually add OCR for scanned PDFs in a later cycle.
 
 ## Planned Features (Future Cycles)
 
@@ -34,9 +35,10 @@ These features are planned for upcoming development cycles and are **not** activ
 
 ## Tech Stack
 
-**Active in Cycle 1–13:**
+**Active in Cycle 1–14:**
 - **Language:** Python 3.11+ (Python 3.12 recommended)
 - **UI Framework:** Streamlit (`streamlit>=1.40.0,<2.0.0`)
+- **Authentication & Isolation:** Stdlib OpenSSL `hashlib.scrypt` password hashing, `HMAC-SHA256` server-side sessions (`user_sessions`), access gating, and user-scoped SQLite/ChromaDB retrieval (`services/auth_service.py`)
 - **AI / LLM:** Google GenAI Python SDK (`google-genai>=1.0.0,<2.0.0`) using Gemini (`gemini-2.5-flash` default)
 - **Controlled AI Agent:** Pure-Python `AgentService` (`services/agent_service.py`) with allowlisted tool schemas (`summarize_text`, `improve_grammar`, `extract_action_items`, `search_documents`), strict validation, `3`-call limit, and prompt-injection safeguards
 - **AI Productivity Tools:** Pure-Python `AIToolsService` (`services/ai_tools_service.py`) reusing `AIService` with per-tool templates, validation, editable drafts, and copy-ready blocks
@@ -75,6 +77,7 @@ NEXORA-AI/
 │       ├── ai_chat.py
 │       ├── ai_tools.py
 │       ├── ask_documents.py
+│       ├── auth.py
 │       ├── documents.py
 │       ├── home.py
 │       ├── notes.py
@@ -93,6 +96,7 @@ NEXORA-AI/
 │   ├── agent_service.py
 │   ├── ai_service.py
 │   ├── ai_tools_service.py
+│   ├── auth_service.py
 │   ├── chunking_service.py
 │   ├── document_service.py
 │   ├── embedding_service.py
@@ -111,6 +115,7 @@ NEXORA-AI/
 │   ├── test_ai_chat.py
 │   ├── test_ai_tools.py
 │   ├── test_architecture.py
+│   ├── test_authentication.py
 │   ├── test_config.py
 │   ├── test_database.py
 │   ├── test_embeddings_chromadb.py
@@ -124,14 +129,14 @@ NEXORA-AI/
     └── helpers.py
 ```
 
-## Architecture Overview (Cycle 2–13)
+## Architecture Overview (Cycle 2–14)
 
 NEXORA AI follows a layered, circular-import-free architecture so UI code remains separate from business logic and future storage/AI integrations:
 
-- **`app.py`**: Thin Streamlit entry point that loads settings, initializes `WorkspaceService`, `AIService`, `AIToolsService`, `AgentService`, `NotesService`, `DocumentService`, `PDFProcessingService`, `VectorIndexingService`, `RAGService`, `SemanticSearchService`, and `SpeechService`, renders the sidebar/header, handles startup/rendering errors safely, and dispatches to the active page view.
-- **`config/`**: Loads `.env` safely via `python-dotenv` into an immutable `Settings` dataclass (`get_settings()`), applying safe defaults (including `EMBEDDING_MODEL`, `CHUNK_SIZE`, `CHUNK_OVERLAP`, `RAG_TOP_K`, `SEARCH_TOP_K`, `GNANI_MODEL`, `GNANI_LANGUAGE`, and `GNANI_TIMEOUT_SECONDS`) and masking API keys in summaries/logs.
-- **`components/`**: Pure Streamlit presentation modules (`navigation.py`, `layout.py`, and `components/pages/*`) managing branded sidebar navigation, session-state routing, and dedicated views for `Home`, `AI Chat`, `My Documents`, `Notes`, `Ask My Documents` (separated **Semantic Search** and **RAG Q&A** tabs), `Voice Assistant`, and `AI Tools` (with the **AI Agent** tab).
-- **`services/`**: UI-agnostic Python modules (`WorkspaceService`, `AIService`, `AIToolsService`, `AgentService`, `NotesService`, `DocumentService`, `PDFProcessingService`, `TextChunker`, `EmbeddingService`, `VectorIndexingService`, `SemanticSearchService`, `RAGService`, `SpeechService`, `retrieval_helpers`, plus placeholder `KnowledgeService`). Service modules must not import `streamlit`.
+- **`app.py`**: Thin Streamlit entry point that loads settings, initializes `WorkspaceService` and `AuthService`, validates the active session before rendering any private workspace page, initializes per-user `AIService`, `AIToolsService`, `AgentService`, `NotesService`, `DocumentService`, `PDFProcessingService`, `VectorIndexingService`, `RAGService`, `SemanticSearchService`, and `SpeechService`, renders the sidebar/header, and dispatches to the active page view.
+- **`config/`**: Loads `.env` safely via `python-dotenv` into an immutable `Settings` dataclass (`get_settings()`), applying safe defaults (including `AUTH_SECRET_KEY`, `AUTH_SESSION_TTL_SECONDS`, `EMBEDDING_MODEL`, `CHUNK_SIZE`, `CHUNK_OVERLAP`, `RAG_TOP_K`, `SEARCH_TOP_K`, `GNANI_MODEL`, `GNANI_LANGUAGE`, and `GNANI_TIMEOUT_SECONDS`) and masking API/session secrets in summaries/logs.
+- **`components/`**: Pure Streamlit presentation modules (`navigation.py`, `layout.py`, and `components/pages/*`) managing authentication gating (`auth.py`), branded sidebar navigation with logout, session-state routing, and dedicated views for `Home`, `AI Chat`, `My Documents`, `Notes`, `Ask My Documents` (separated **Semantic Search** and **RAG Q&A** tabs), `Voice Assistant`, and `AI Tools` (with the **AI Agent** tab).
+- **`services/`**: UI-agnostic Python modules (`AuthService`, `WorkspaceService`, `AIService`, `AIToolsService`, `AgentService`, `NotesService`, `DocumentService`, `PDFProcessingService`, `TextChunker`, `EmbeddingService`, `VectorIndexingService`, `SemanticSearchService`, `RAGService`, `SpeechService`, `retrieval_helpers`, plus placeholder `KnowledgeService`). Service modules must not import `streamlit`.
 - **`database/`**: `SQLiteManager` (`database/sqlite_manager.py`) manages local SQLite connections (`sqlite3`), schema initialization, workspace persistence, parameterized Notes & Document metadata CRUD, `document_pages` text storage, and indexing metadata; `VectorStoreManager` (`database/vector_store.py`) manages persistent local ChromaDB collections (`nexora_documents`) for storing, listing, counting, querying (`query_similar_chunks()`), and deleting chunk embeddings.
 - **`utils/`**: Standard-library helpers (`helpers.py`) shared across layers without introducing circular dependencies.
 - **`tests/`**: Automated tests verifying configuration loading, SQLite persistence, import isolation, placeholder interfaces, and Streamlit app rendering (`AppTest`).
@@ -328,6 +333,15 @@ Open **AI Tools** from the sidebar to run single-turn Gemini utilities or the co
   - Wraps and sanitizes retrieved document excerpts inside `<untrusted_document_data>` delimiters to neutralize prompt-injection attempts and never lets document text override system instructions or permissions.
   - Displays live tool execution progress and step-by-step traces (`Tool Execution Trace`), logging only safe metadata (never secrets or full private content).
 - **Scope restrictions:** No arbitrary code execution, shell commands, model-supplied SQL, unrestricted filesystem writes, or external actions are permitted.
+
+#### User Authentication & Data Isolation (Cycle 14)
+
+Every private workspace view (`Home`, `AI Chat`, `My Documents`, `Notes`, `Ask My Documents`, `Voice Assistant`, and `AI Tools`) now requires an authenticated user session:
+
+- **Password & Session Design:** Passwords use salted OpenSSL `hashlib.scrypt` (`N=16384`, `r=8`, `p=1`, `dklen=64`) verified via `hmac.compare_digest`. Active sessions use random opaque 256-bit tokens verified by `HMAC-SHA256` digest against SQLite `user_sessions` with expiry (`AUTH_SESSION_TTL_SECONDS`, default 12 hours) and server-side revocation on logout.
+- **Data Isolation:** Each account gets its own `user_<id>` workspace (`workspaces.user_id`), and SQLite queries + file path resolution + ChromaDB retrieval (`user_id` metadata filters and SQLite ownership checks) enforce user ownership across Notes, My Documents, Semantic Search, RAG, and AI Agent.
+- **Pre-Auth Data Migration Policy:** Existing SQLite rows (`workspaces`, `notes`, `documents`, `document_pages`) and pre-Cycle-14 ChromaDB vectors retain `user_id = NULL` during migration so historical data is preserved untouched and never silently assigned to an arbitrary newly registered user.
+- **Environment & Limitations:** Set `AUTH_SECRET_KEY` in `.env` so session digests persist across server restarts (if omitted locally, a non-hardcoded CSPRNG per-process key is used). Because this is a local Python/Streamlit deployment without HTTPS termination, email verification, password reset flows, or external penetration testing, it is intended as a strong local/prototype security control rather than production multi-tenant hosting.
 
 #### Gemini API Troubleshooting
 

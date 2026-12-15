@@ -125,9 +125,11 @@ def render_voice_assistant_page(
         st.session_state[VOICE_TRANSCRIPT_KEY] = ""
 
     indexed_docs: list = []
-    if status.workspace_id is not None:
+    if status.workspace_id is not None and status.user_id is not None:
         try:
-            indexed_docs = rag.list_indexed_documents(status.workspace_id)
+            indexed_docs = rag.list_indexed_documents(
+                status.workspace_id, user_id=status.user_id
+            )
         except (RAGError, DatabaseError):
             indexed_docs = []
 
@@ -380,6 +382,7 @@ def render_voice_assistant_page(
                             rag_result = rag.ask_question(
                                 status.workspace_id,
                                 prompt_text,
+                                user_id=status.user_id,
                                 document_id=selected_doc_id,
                             )
                         st.session_state[VOICE_AI_RESPONSE_KEY] = {
@@ -430,6 +433,7 @@ def render_voice_assistant_page(
                                 render_source_document_actions(
                                     document_service,
                                     workspace_id=status.workspace_id,
+                                    user_id=status.user_id,
                                     document_id=src.document_id,
                                     document_uid=src.document_uid,
                                     filename=src.filename,

@@ -52,13 +52,12 @@ def render_summary_card(
 def render_overview() -> None:
     """Render a concise summary of the layered NEXORA AI architecture."""
     st.info(
-        "Cycle 1–13 foundation active: Python environment, modular architecture, "
-        "Streamlit dashboard navigation, SQLite persistence, Notes & Document "
-        "management, Gemini AI Chat, PDF text extraction, local Sentence "
-        "Transformer + ChromaDB vector indexing, standalone Semantic Search, "
-        "grounded Ask My Documents RAG Q&A with verified citations, Gnani Prisma "
-        "Voice Assistant transcription, 6 Gemini Productivity Tools, and a "
-        "Controlled AI Agent are running. "
+        "Cycle 1–14 foundation active: Python environment, modular architecture, "
+        "Streamlit dashboard navigation, scrypt authentication + HMAC sessions, "
+        "user-isolated SQLite persistence & ChromaDB vectors, Notes & Document "
+        "management, Gemini AI Chat, PDF text extraction, Semantic Search, RAG Q&A "
+        "with verified citations, Gnani Prisma Voice Assistant, 6 Gemini Productivity "
+        "Tools, and the Controlled AI Agent are running. "
         "OCR for scanned PDFs remains scheduled for upcoming cycles."
     )
 
@@ -108,8 +107,9 @@ def render_architecture_overview() -> None:
         """
 | Integration | Module Boundary | Status |
 | :--- | :--- | :--- |
-| SQLite | `database/sqlite_manager.py` | Active (Cycle 4–7) |
-| ChromaDB | `database/vector_store.py` | Active Vector Storage & Similarity Query (Cycle 8–9) |
+| Auth & Sessions | `services/auth_service.py` | Active (Cycle 14 `scrypt` + HMAC Session Validation) |
+| SQLite | `database/sqlite_manager.py` | Active (Cycle 4–14 User-Isolated Storage) |
+| ChromaDB | `database/vector_store.py` | Active User/Workspace Vector Isolation (Cycle 8–14) |
 | Gemini LLM | `services/ai_service.py` | Active (Cycle 6, Cycle 9 RAG, Cycle 12 Tools) |
 | AI Agent | `services/agent_service.py` | Active (Cycle 13 Controlled Tool Selection & Guards) |
 | AI Tools | `services/ai_tools_service.py` | Active (Cycle 12 Productivity Suite) |
@@ -129,9 +129,12 @@ def render_environment_status(status: WorkspaceStatus) -> None:
             "app_port": status.app_port,
             "python_version": status.python_version,
             "data_dir": status.data_dir,
+            "user_id": status.user_id,
+            "username": status.username or "Not authenticated",
             "workspace_id": status.workspace_id,
             "workspace_name": status.workspace_name,
             "workspace_created_at": status.workspace_created_at,
+            "auth_secret_key": "Configured" if status.auth_persistent_secret else "Ephemeral per-process",
             "gemini_api_key": "Configured" if status.gemini_configured else "Not configured",
             "gnani_api_key": "Configured" if status.gnani_configured else "Not configured",
         }

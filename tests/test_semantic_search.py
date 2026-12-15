@@ -17,8 +17,10 @@ from pypdf.generic import DecodedStreamObject, DictionaryObject, NameObject
 from streamlit.testing.v1 import AppTest
 
 from components.navigation import NAV_STATE_KEY
+from components.pages.auth import AUTH_SESSION_TOKEN_KEY
 from config.settings import PROJECT_ROOT, Settings, reset_settings_cache
 from database.sqlite_manager import SQLiteManager
+from services.auth_service import AuthService
 from database.vector_store import VectorStoreManager
 from services.ai_service import AIService
 from services.chunking_service import TextChunker
@@ -384,17 +386,22 @@ class TestSemanticSearchAndCitations(unittest.TestCase):
     def test_semantic_search_ui_works_without_gemini_key_and_opens_original_doc(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             tmp_path = Path(tmp)
-            settings, ws, _, _, doc_svc, pdf_svc, emb_svc, idx_svc, _ = (
+            settings, _, db, vs, doc_svc, pdf_svc, emb_svc, idx_svc, _ = (
                 self._create_workspace_stack(tmp_path, gemini_key="")
             )
-            doc = self._add_indexed_pdf(
-                ws.id,
-                doc_svc,
-                pdf_svc,
-                idx_svc,
+            auth = AuthService(db, session_secret=settings.auth_secret_key)
+            user = auth.register_user("searchuser", "search@example.com", "SearchPass123!")
+            user_ws = db.ensure_user_workspace(user.id, name=f"{user.display_name}'s Workspace")
+            token = auth.login("searchuser", "SearchPass123!").token
+            pdf_doc = doc_svc.upload_document(
+                user_ws.id,
                 "manual_guide.pdf",
-                ["Page one describes NEXORA semantic search over local ChromaDB chunks."],
+                _build_pdf_bytes(["Page one describes NEXORA semantic search over local ChromaDB chunks."]),
+                user_id=user.id,
             )
+            pdf_svc.process_document(user_ws.id, pdf_doc.id, user_id=user.id)
+            idx_svc.index_document(user_ws.id, pdf_doc.id, user_id=user.id)
+            doc = db.get_document_by_id(user_ws.id, pdf_doc.id, user_id=user.id)
             assert doc is not None
 
             with patch("config.settings.get_settings", return_value=settings), patch(
@@ -404,6 +411,7 @@ class TestSemanticSearchAndCitations(unittest.TestCase):
             ):
                 reset_settings_cache()
                 app = AppTest.from_file(str(PROJECT_ROOT / "app.py"))
+                app.session_state[AUTH_SESSION_TOKEN_KEY] = token
                 app.session_state[NAV_STATE_KEY] = "Ask My Documents"
                 app = app.run(timeout=15)
                 self.assertFalse(app.exception)
