@@ -18,6 +18,7 @@ from components.pages import (
 )
 from config.settings import get_settings
 from database.sqlite_manager import DatabaseError
+from services.agent_service import AgentService
 from services.ai_service import AIService
 from services.ai_tools_service import AIToolsService
 from services.chunking_service import TextChunker
@@ -97,6 +98,7 @@ def main() -> None:
         )
         speech_service = SpeechService(settings)
         ai_tools_service = AIToolsService(ai_service)
+        agent_service = AgentService(ai_service, ai_tools_service, search_service)
     except OSError as exc:
         LOGGER.exception("Workspace directory initialization error: %s", exc)
         st.error(
@@ -152,6 +154,7 @@ def main() -> None:
             render_ai_tools_page(
                 status,
                 tools_service=ai_tools_service,
+                agent_service=agent_service,
             )
         else:
             renderer = PAGE_RENDERERS.get(selected_page)

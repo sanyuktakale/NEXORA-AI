@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 
+from components.pages.ai_agent import render_ai_agent_panel
 from components.pages.ai_chat import render_ai_chat_page
 from components.pages.ai_tools import render_ai_tools_page
 from components.pages.ask_documents import render_ask_documents_page
@@ -32,6 +33,7 @@ PAGE_RENDERERS: dict[str, PageRenderer] = {
 __all__ = [
     "PAGE_RENDERERS",
     "PageRenderer",
+    "render_ai_agent_panel",
     "render_ai_chat_page",
     "render_ai_tools_page",
     "render_ask_documents_page",
