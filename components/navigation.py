@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
+
 import streamlit as st
 
 PAGES: tuple[str, ...] = (
@@ -66,14 +68,34 @@ def record_page_visit(page_name: str) -> None:
         st.session_state[PAGE_VISITS_COUNT_KEY] += 1
 
 
-def render_sidebar(app_name: str, app_env: str) -> str:
+def render_unauthenticated_sidebar(app_name: str, app_env: str) -> None:
+    """Render minimal sidebar branding while blocking private navigation links."""
+    with st.sidebar:
+        st.title(app_name)
+        st.caption("Your Personal AI Knowledge Workspace")
+        st.caption(f"Cycle 14 | Environment: `{app_env}`")
+        st.divider()
+        st.info("Sign in or create an account to access workspace pages.")
+
+
+def render_sidebar(
+    app_name: str,
+    app_env: str,
+    *,
+    username: str = "",
+    display_name: str = "",
+    on_logout: Callable[[], None] | None = None,
+) -> str:
     """Render branded NEXORA sidebar navigation and return the selected page."""
     init_navigation_state()
 
     with st.sidebar:
         st.title(app_name)
         st.caption("Your Personal AI Knowledge Workspace")
-        st.caption(f"Cycle 13 | Environment: `{app_env}`")
+        st.caption(f"Cycle 14 | Environment: `{app_env}`")
+        if username:
+            label = f"{display_name} (`@{username}`)" if display_name and display_name != username else f"`@{username}`"
+            st.caption(f"Signed in as {label}")
         st.divider()
 
         selected_page = st.radio(
@@ -81,6 +103,15 @@ def render_sidebar(app_name: str, app_env: str) -> str:
             options=PAGES,
             key=NAV_STATE_KEY,
         )
+
+        if username and on_logout is not None:
+            st.divider()
+            st.button(
+                "Log Out",
+                key="sidebar_logout_btn",
+                on_click=on_logout,
+                use_container_width=True,
+            )
 
         st.divider()
         st.caption(PAGE_DESCRIPTIONS.get(selected_page, ""))

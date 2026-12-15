@@ -29,12 +29,13 @@ def resolve_document_scope(
     vector_store: VectorStoreManager,
     workspace_id: int,
     *,
+    user_id: int | None = None,
     document_id: int | None = None,
     document_ids: Sequence[int] | None = None,
     validation_error_cls: type[Exception] = ValueError,
     storage_error_cls: type[Exception] = RuntimeError,
 ) -> RetrievalScope:
-    """Validate requested workspace/document filters without overstating coverage."""
+    """Validate requested user/workspace/document filters without overstating coverage."""
     if not isinstance(workspace_id, int) or workspace_id <= 0:
         raise validation_error_cls("A valid workspace ID is required.")
 
@@ -51,18 +52,20 @@ def resolve_document_scope(
         if raw_id not in unique_ids:
             unique_ids.append(raw_id)
 
-    all_workspace_docs = sqlite_manager.list_documents(workspace_id)
+    all_workspace_docs = sqlite_manager.list_documents(workspace_id, user_id=user_id)
     docs_by_uid = {doc.document_uid: doc for doc in all_workspace_docs}
 
     if not unique_ids:
         try:
-            workspace_vectors = vector_store.count_workspace_vectors(workspace_id)
+            workspace_vectors = vector_store.count_workspace_vectors(
+                workspace_id, user_id=user_id
+            )
         except VectorStoreError as exc:
             raise storage_error_cls(
                 f"Unable to inspect ChromaDB vector storage: {exc}"
             ) from exc
         scope_label = "All indexed documents in active workspace"
-        if workspace_vectors == 0:
+        if workspace_vectors == 0 or not all_workspace_docs:
             return RetrievalScope(
                 scope_type="workspace",
                 scope_label=scope_label,
@@ -85,7 +88,7 @@ def resolve_document_scope(
 
     selected_docs: list[DocumentRecord] = []
     for doc_id in unique_ids:
-        doc = sqlite_manager.get_document_by_id(workspace_id, doc_id)
+        doc = sqlite_manager.get_document_by_id(workspace_id, doc_id, user_id=user_id)
         if doc is None:
             raise validation_error_cls(
                 "One or more selected documents were not found in the active workspace."

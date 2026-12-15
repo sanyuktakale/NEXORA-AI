@@ -7,16 +7,19 @@ import os
 from pathlib import Path
 import subprocess
 import sys
+import tempfile
 import unittest
 from unittest.mock import patch
 
 from streamlit.testing.v1 import AppTest
 
 from components.navigation import NAV_STATE_KEY, PAGES
-from config.settings import PROJECT_ROOT, Settings
+from components.pages.auth import AUTH_SESSION_TOKEN_KEY
+from config.settings import PROJECT_ROOT, Settings, reset_settings_cache
 from database.sqlite_manager import SQLiteManager
 from database.vector_store import VectorStoreManager
 from services.ai_service import AIService
+from services.auth_service import AuthService
 from services.knowledge_service import KnowledgeService
 from services.speech_service import SpeechConfigurationError, SpeechService
 from services.workspace_service import WorkspaceService
@@ -55,6 +58,7 @@ class TestArchitectureStructure(unittest.TestCase):
             "components.pages.documents",
             "components.pages.notes",
             "components.pages.ask_documents",
+            "components.pages.auth",
             "components.pages.semantic_search",
             "components.pages.voice_assistant",
             "components.pages.ai_agent",
@@ -63,6 +67,7 @@ class TestArchitectureStructure(unittest.TestCase):
             "services.agent_service",
             "services.ai_service",
             "services.ai_tools_service",
+            "services.auth_service",
             "services.chunking_service",
             "services.document_service",
             "services.embedding_service",
@@ -139,45 +144,76 @@ class TestPlaceholdersAndApp(unittest.TestCase):
             with self.assertRaises(SpeechConfigurationError):
                 speech_svc.transcribe_audio(Path("sample.wav"))
 
+    @staticmethod
+    def _create_authenticated_token(db_path: Path) -> str:
+        mgr = SQLiteManager(db_path)
+        mgr.initialize_database()
+        auth = AuthService(mgr)
+        auth.register_user("archuser", "arch@example.com", "ArchPass123!")
+        return auth.login("archuser", "ArchPass123!").token
+
     def test_streamlit_app_renders_all_pages_without_exceptions(self) -> None:
-        app = AppTest.from_file(str(PROJECT_ROOT / "app.py")).run(timeout=10)
-        self.assertFalse(app.exception)
+        with tempfile.TemporaryDirectory() as tmpdir:
+            db_path = Path(tmpdir) / "arch_nav.db"
+            with patch.dict(os.environ, {"SQLITE_DB_PATH": str(db_path)}, clear=False):
+                reset_settings_cache()
+                token = self._create_authenticated_token(db_path)
+                app = AppTest.from_file(str(PROJECT_ROOT / "app.py"))
+                app.session_state[AUTH_SESSION_TOKEN_KEY] = token
+                app.run(timeout=10)
+                self.assertFalse(app.exception)
 
-        titles = [item.value for item in app.title]
-        subheaders = [item.value for item in app.subheader]
-        self.assertIn("NEXORA AI", titles)
-        self.assertIn("Your Personal AI Knowledge Workspace", subheaders)
-        self.assertEqual(tuple(app.sidebar.radio[0].options), PAGES)
-        self.assertEqual(app.session_state[NAV_STATE_KEY], "Home")
-        captions = [item.value for item in app.caption]
-        self.assertTrue(
-            any("Active Workspace:" in text for text in captions),
-            "Expected Home dashboard to display persisted SQLite workspace info.",
-        )
+                titles = [item.value for item in app.title]
+                subheaders = [item.value for item in app.subheader]
+                self.assertIn("NEXORA AI", titles)
+                self.assertIn("Your Personal AI Knowledge Workspace", subheaders)
+                self.assertEqual(tuple(app.sidebar.radio[0].options), PAGES)
+                self.assertEqual(app.session_state[NAV_STATE_KEY], "Home")
+                captions = [item.value for item in app.caption]
+                self.assertTrue(
+                    any("Active Workspace:" in text for text in captions),
+                    "Expected Home dashboard to display persisted SQLite workspace info.",
+                )
 
-        # Verify sidebar navigation renders every Cycle 3 section without errors.
-        for page_name in PAGES[1:] + ("Home",):
-            app.sidebar.radio[0].set_value(page_name).run(timeout=10)
-            self.assertFalse(app.exception)
-            self.assertEqual(app.session_state[NAV_STATE_KEY], page_name)
+                # Verify sidebar navigation renders every section cleanly once signed in.
+                for page_name in PAGES[1:] + ("Home",):
+                    app.sidebar.radio[0].set_value(page_name).run(timeout=10)
+                    self.assertFalse(app.exception)
+                    self.assertEqual(app.session_state[NAV_STATE_KEY], page_name)
+                reset_settings_cache()
 
     def test_home_quick_navigation_updates_active_page(self) -> None:
-        app = AppTest.from_file(str(PROJECT_ROOT / "app.py")).run(timeout=10)
-        self.assertFalse(app.exception)
+        with tempfile.TemporaryDirectory() as tmpdir:
+            db_path = Path(tmpdir) / "arch_quick.db"
+            with patch.dict(os.environ, {"SQLITE_DB_PATH": str(db_path)}, clear=False):
+                reset_settings_cache()
+                token = self._create_authenticated_token(db_path)
+                app = AppTest.from_file(str(PROJECT_ROOT / "app.py"))
+                app.session_state[AUTH_SESSION_TOKEN_KEY] = token
+                app.run(timeout=10)
+                self.assertFalse(app.exception)
 
-        quick_btn = next(
-            btn for btn in app.button if btn.key == "home_quick_AI Chat"
-        )
-        quick_btn.click().run(timeout=10)
-        self.assertFalse(app.exception)
-        self.assertEqual(app.session_state[NAV_STATE_KEY], "AI Chat")
+                quick_btn = next(
+                    btn for btn in app.button if btn.key == "home_quick_AI Chat"
+                )
+                quick_btn.click().run(timeout=10)
+                self.assertFalse(app.exception)
+                self.assertEqual(app.session_state[NAV_STATE_KEY], "AI Chat")
+                reset_settings_cache()
 
     def test_invalid_navigation_session_state_falls_back_to_home(self) -> None:
-        app = AppTest.from_file(str(PROJECT_ROOT / "app.py"))
-        app.session_state[NAV_STATE_KEY] = "Invalid Page Name"
-        app.run(timeout=10)
-        self.assertFalse(app.exception)
-        self.assertEqual(app.session_state[NAV_STATE_KEY], "Home")
+        with tempfile.TemporaryDirectory() as tmpdir:
+            db_path = Path(tmpdir) / "arch_invalid.db"
+            with patch.dict(os.environ, {"SQLITE_DB_PATH": str(db_path)}, clear=False):
+                reset_settings_cache()
+                token = self._create_authenticated_token(db_path)
+                app = AppTest.from_file(str(PROJECT_ROOT / "app.py"))
+                app.session_state[AUTH_SESSION_TOKEN_KEY] = token
+                app.session_state[NAV_STATE_KEY] = "Invalid Page Name"
+                app.run(timeout=10)
+                self.assertFalse(app.exception)
+                self.assertEqual(app.session_state[NAV_STATE_KEY], "Home")
+                reset_settings_cache()
 
 
 if __name__ == "__main__":

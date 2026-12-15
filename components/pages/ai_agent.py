@@ -144,6 +144,7 @@ def render_ai_agent_panel(
                 response = service.run(
                     request_text,
                     workspace_id=status.workspace_id,
+                    user_id=status.user_id,
                     on_status=_update_status,
                 )
             status_slot.empty()
@@ -183,6 +184,7 @@ def render_ai_agent_panel(
                         confirmed_resp = service.run(
                             saved_response.request,
                             workspace_id=status.workspace_id,
+                            user_id=status.user_id,
                             confirmed_tools=confirmed,
                             on_status=lambda msg: status_slot.info(msg),
                         )

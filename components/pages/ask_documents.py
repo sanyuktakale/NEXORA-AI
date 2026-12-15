@@ -134,11 +134,12 @@ def render_ask_documents_page(
         ),
     )
 
-    if status.workspace_id is None:
-        st.error("Active workspace is unavailable. Please restart the application.")
+    if status.workspace_id is None or status.user_id is None:
+        st.error("Authentication required. Please sign in to access Ask My Documents.")
         return
 
     workspace_id = status.workspace_id
+    user_id = status.user_id
     doc_service = _get_document_service(document_service)
     active_search_service = _get_search_service(search_service)
     service = _get_rag_service(rag_service)
@@ -154,19 +155,20 @@ def render_ask_documents_page(
         )
 
     with rag_tab:
-        _render_rag_qa_section(workspace_id, service, doc_service)
+        _render_rag_qa_section(workspace_id, user_id, service, doc_service)
 
 
 def _render_rag_qa_section(
     workspace_id: int,
+    user_id: int,
     service: RAGService,
     doc_service: DocumentService,
 ) -> None:
     """Render the Gemini-powered grounded RAG Q&A workflow with verified citations."""
 
     try:
-        indexed_docs = service.list_indexed_documents(workspace_id)
-        total_vectors = service.get_workspace_vector_count(workspace_id)
+        indexed_docs = service.list_indexed_documents(workspace_id, user_id=user_id)
+        total_vectors = service.get_workspace_vector_count(workspace_id, user_id=user_id)
     except Exception as exc:
         st.error(f"Could not inspect indexed workspace knowledge: {exc}")
         return
@@ -277,6 +279,7 @@ def _render_rag_qa_section(
                 result = service.ask_question(
                     workspace_id=workspace_id,
                     question=question,
+                    user_id=user_id,
                     document_id=selected_doc_id,
                     top_k=int(top_k),
                 )
@@ -326,6 +329,7 @@ def _render_rag_qa_section(
                     render_source_document_actions(
                         doc_service,
                         workspace_id=workspace_id,
+                        user_id=user_id,
                         document_id=src.document_id,
                         document_uid=src.document_uid,
                         filename=src.filename,

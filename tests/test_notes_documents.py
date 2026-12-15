@@ -13,8 +13,10 @@ from unittest.mock import patch
 from streamlit.testing.v1 import AppTest
 
 from components.navigation import NAV_STATE_KEY
+from components.pages.auth import AUTH_SESSION_TOKEN_KEY
 from config.settings import PROJECT_ROOT, Settings, reset_settings_cache
 from database.sqlite_manager import SQLiteManager
+from services.auth_service import AuthService
 from services.document_service import DocumentService, DocumentValidationError
 from services.notes_service import NotesService, NoteValidationError
 from services.workspace_service import WorkspaceService
@@ -268,12 +270,25 @@ class TestDocumentService(unittest.TestCase):
 class TestCycle5StreamlitUI(unittest.TestCase):
     """Verify Notes and My Documents Streamlit UI integration via AppTest."""
 
+    @staticmethod
+    def _auth_token(db_path: Path, secret: str = "") -> tuple[AuthService, WorkspaceService, object, object, str]:
+        settings = Settings.from_env(env_file=Path("/nonexistent/.env"))
+        ws_svc = WorkspaceService(settings)
+        ws_svc.initialize_storage()
+        auth_svc = AuthService(ws_svc.sqlite_manager, session_secret=secret)
+        user = auth_svc.register_user("notesuser", "notes@example.com", "NotesPass123!")
+        ws = ws_svc.ensure_user_workspace(user.id, display_name=user.display_name)
+        login_res = auth_svc.login("notesuser", "NotesPass123!")
+        return auth_svc, ws_svc, user, ws, login_res.token
+
     def test_notes_crud_flow_and_confirmation_in_streamlit(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             db_path = Path(tmpdir) / "ui_test.db"
             with patch.dict(os.environ, {"SQLITE_DB_PATH": str(db_path)}, clear=False):
                 reset_settings_cache()
+                _, _, _, _, token = self._auth_token(db_path)
                 app = AppTest.from_file(str(PROJECT_ROOT / "app.py"))
+                app.session_state[AUTH_SESSION_TOKEN_KEY] = token
                 app.session_state[NAV_STATE_KEY] = "Notes"
                 app.run(timeout=10)
                 self.assertFalse(app.exception)
@@ -319,7 +334,9 @@ class TestCycle5StreamlitUI(unittest.TestCase):
             db_path = Path(tmpdir) / "ui_docs.db"
             with patch.dict(os.environ, {"SQLITE_DB_PATH": str(db_path)}, clear=False):
                 reset_settings_cache()
+                _, _, _, _, token = self._auth_token(db_path)
                 app = AppTest.from_file(str(PROJECT_ROOT / "app.py"))
+                app.session_state[AUTH_SESSION_TOKEN_KEY] = token
                 app.session_state[NAV_STATE_KEY] = "My Documents"
                 app.run(timeout=10)
                 self.assertFalse(app.exception)
@@ -335,18 +352,21 @@ class TestCycle5StreamlitUI(unittest.TestCase):
             with patch.dict(os.environ, {"SQLITE_DB_PATH": str(db_path)}, clear=False):
                 reset_settings_cache()
                 settings = Settings.from_env(env_file=Path("/nonexistent/.env"))
-                ws_svc = WorkspaceService(settings)
-                ws = ws_svc.initialize_workspace()
+                _, ws_svc, user, ws, token = self._auth_token(db_path)
                 doc_svc = DocumentService(
                     ws_svc.sqlite_manager, settings.data_dir / "documents"
                 )
                 doc = doc_svc.upload_document(
-                    ws.id, "ui_delete_test.txt", b"Cycle 5 UI document deletion test"
+                    ws.id,
+                    "ui_delete_test.txt",
+                    b"Cycle 5 UI document deletion test",
+                    user_id=user.id,
                 )
-                stored_path = doc_svc.resolve_document_path(doc)
+                stored_path = doc_svc.resolve_document_path(doc, user_id=user.id)
                 self.assertTrue(stored_path.is_file())
 
                 app = AppTest.from_file(str(PROJECT_ROOT / "app.py"))
+                app.session_state[AUTH_SESSION_TOKEN_KEY] = token
                 app.session_state[NAV_STATE_KEY] = "My Documents"
                 app.run(timeout=10)
                 self.assertFalse(app.exception)
@@ -366,7 +386,7 @@ class TestCycle5StreamlitUI(unittest.TestCase):
                 confirm_btn.click().run(timeout=10)
                 self.assertFalse(app.exception)
                 self.assertFalse(stored_path.exists())
-                self.assertEqual(doc_svc.list_documents(ws.id), [])
+                self.assertEqual(doc_svc.list_documents(ws.id, user_id=user.id), [])
                 reset_settings_cache()
 
 

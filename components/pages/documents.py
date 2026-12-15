@@ -116,22 +116,23 @@ def render_documents_page(
     if flash_msg:
         _render_flash_banner(flash_msg)
 
-    if status.workspace_id is None:
-        st.error("Active workspace is unavailable. Please restart the application.")
+    if status.workspace_id is None or status.user_id is None:
+        st.error("Authentication required. Please sign in to access My Documents.")
         return
 
     workspace_id = status.workspace_id
+    user_id = status.user_id
     service = _get_document_service(document_service)
     active_pdf_service = _get_pdf_service(pdf_service, service)
     active_indexing_service = _get_indexing_service(indexing_service, service)
 
     try:
-        documents = service.list_documents(workspace_id)
+        documents = service.list_documents(workspace_id, user_id=user_id)
         total_extracted_pages = active_pdf_service.get_total_extracted_pages(
-            workspace_id
+            workspace_id, user_id=user_id
         )
         total_indexed_chunks = active_indexing_service.get_total_indexed_chunks(
-            workspace_id
+            workspace_id, user_id=user_id
         )
     except DatabaseError as exc:
         st.error(f"Could not load uploaded documents: {exc}")
@@ -200,6 +201,7 @@ def render_documents_page(
                         workspace_id=workspace_id,
                         raw_filename=uploaded_file.name,
                         content=uploaded_file.getvalue(),
+                        user_id=user_id,
                     )
                     st.session_state.pop(_CONFIRM_DELETE_DOC_KEY, None)
                     st.session_state[_DOCUMENTS_FLASH_KEY] = (
@@ -267,7 +269,7 @@ def render_documents_page(
                         ):
                             try:
                                 result = active_pdf_service.process_document(
-                                    workspace_id, doc.id
+                                    workspace_id, doc.id, user_id=user_id
                                 )
                                 flash_level = "success"
                                 if result.status == "failed":
@@ -304,6 +306,7 @@ def render_documents_page(
                                 idx_result = active_indexing_service.index_document(
                                     workspace_id,
                                     doc.id,
+                                    user_id=user_id,
                                     force=(doc.vector_status == "indexed"),
                                 )
                                 idx_level = "success"
@@ -333,7 +336,7 @@ def render_documents_page(
                             try:
                                 removed_vectors = (
                                     active_indexing_service.delete_document_vectors(
-                                        workspace_id, doc.id
+                                        workspace_id, doc.id, user_id=user_id
                                     )
                                 )
                                 st.session_state[_DOCUMENTS_FLASH_KEY] = (
@@ -366,7 +369,7 @@ def render_documents_page(
                                 removed_name = doc.filename
                                 try:
                                     active_indexing_service.delete_document_vectors(
-                                        workspace_id, doc.id
+                                        workspace_id, doc.id, user_id=user_id
                                     )
                                 except VectorStoreError as exc:
                                     LOGGER.warning(
@@ -374,7 +377,9 @@ def render_documents_page(
                                         doc.document_uid,
                                         exc,
                                     )
-                                service.delete_document(workspace_id, doc.id)
+                                service.delete_document(
+                                    workspace_id, doc.id, user_id=user_id
+                                )
                                 st.session_state.pop(_CONFIRM_DELETE_DOC_KEY, None)
                                 st.session_state[_DOCUMENTS_FLASH_KEY] = (
                                     f"Removed document '{removed_name}'."
@@ -392,7 +397,7 @@ def render_documents_page(
                 if doc.status == "processed":
                     try:
                         extracted_pages = active_pdf_service.get_extracted_pages(
-                            workspace_id, doc.id
+                            workspace_id, doc.id, user_id=user_id
                         )
                     except DatabaseError as exc:
                         st.error(f"Could not load extracted text: {exc}")
@@ -411,7 +416,10 @@ def render_documents_page(
                 if doc.vector_status in {"indexed", "stale"} and doc.vector_chunk_count > 0:
                     try:
                         stored_vectors = active_indexing_service.list_document_vectors(
-                            workspace_id, doc.id, include_embeddings=False
+                            workspace_id,
+                            doc.id,
+                            user_id=user_id,
+                            include_embeddings=False,
                         )
                     except (IndexingError, VectorStoreError, DatabaseError) as exc:
                         st.error(f"Could not inspect ChromaDB chunks: {exc}")

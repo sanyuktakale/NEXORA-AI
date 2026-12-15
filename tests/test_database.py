@@ -35,21 +35,30 @@ class TestSQLiteManager(unittest.TestCase):
             self.assertTrue(db_path.is_file())
             self.assertEqual(
                 manager.get_table_names(),
-                ["document_pages", "documents", "notes", "workspaces"],
+                [
+                    "document_pages",
+                    "documents",
+                    "notes",
+                    "user_sessions",
+                    "users",
+                    "workspaces",
+                ],
             )
 
-    def test_schema_contains_no_secret_or_auth_columns(self) -> None:
+    def test_schema_contains_no_secret_or_plaintext_auth_columns(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             db_path = Path(tmpdir) / "nexora.db"
             manager = SQLiteManager(db_path)
             manager.initialize_database()
 
-            forbidden_fragments = ("api_key", "password", "secret", "token")
+            forbidden_fragments = ("api_key", "secret", "raw_token")
             with manager.get_connection() as conn:
                 for table_name in manager.get_table_names():
                     cols = conn.execute(f"PRAGMA table_info({table_name})").fetchall()
                     col_names = [str(row["name"]).lower() for row in cols]
                     for col_name in col_names:
+                        self.assertNotEqual(col_name, "password")
+                        self.assertNotEqual(col_name, "token")
                         for fragment in forbidden_fragments:
                             self.assertNotIn(fragment, col_name)
 

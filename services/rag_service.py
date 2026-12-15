@@ -217,22 +217,26 @@ class RAGService:
         """Return the configured Gemini model identifier."""
         return self._ai_service.model_name
 
-    def list_indexed_documents(self, workspace_id: int) -> list[DocumentRecord]:
+    def list_indexed_documents(
+        self, workspace_id: int, *, user_id: int | None = None
+    ) -> list[DocumentRecord]:
         """Return documents in `workspace_id` that currently have ChromaDB vectors."""
         if workspace_id <= 0:
             return []
-        docs = self._sqlite_manager.list_documents(workspace_id)
+        docs = self._sqlite_manager.list_documents(workspace_id, user_id=user_id)
         return [
             doc
             for doc in docs
             if doc.vector_status in {"indexed", "stale"} and doc.vector_chunk_count > 0
         ]
 
-    def get_workspace_vector_count(self, workspace_id: int) -> int:
+    def get_workspace_vector_count(
+        self, workspace_id: int, *, user_id: int | None = None
+    ) -> int:
         """Return total stored ChromaDB vectors in `workspace_id` safely."""
         if workspace_id <= 0:
             return 0
-        return self._vector_store.count_workspace_vectors(workspace_id)
+        return self._vector_store.count_workspace_vectors(workspace_id, user_id=user_id)
 
     def _build_context_and_sources(
         self,
@@ -240,6 +244,7 @@ class RAGService:
         *,
         question: str = "",
         docs_by_uid: dict[str, DocumentRecord] | None = None,
+        strict_ownership: bool = False,
     ) -> tuple[str, list[RAGSource], int]:
         """Format retrieved chunks within the character budget and verify source metadata."""
         blocks: list[str] = []
@@ -252,6 +257,10 @@ class RAGService:
             if remaining <= 0:
                 break
 
+            doc_record = lookup.get(chunk.document_uid)
+            if strict_ownership and doc_record is None:
+                continue
+
             chunk_text = chunk.text.strip()
             if not chunk_text:
                 continue
@@ -262,7 +271,6 @@ class RAGService:
                 else:
                     break
 
-            doc_record = lookup.get(chunk.document_uid)
             filename = doc_record.filename if doc_record is not None else chunk.filename
             doc_id = doc_record.id if doc_record is not None else chunk.document_id
             file_path = doc_record.file_path if doc_record is not None else ""
@@ -327,6 +335,7 @@ class RAGService:
         workspace_id: int,
         question: str,
         *,
+        user_id: int | None = None,
         document_id: int | None = None,
         document_ids: Sequence[int] | None = None,
         top_k: int | None = None,
@@ -354,6 +363,7 @@ class RAGService:
             self._sqlite_manager,
             self._vector_store,
             workspace_id,
+            user_id=user_id,
             document_id=document_id,
             document_ids=document_ids,
             validation_error_cls=RAGValidationError,
@@ -392,6 +402,7 @@ class RAGService:
             retrieved = self._vector_store.query_similar_chunks(
                 query_embedding,
                 workspace_id=workspace_id,
+                user_id=user_id,
                 top_k=effective_top_k,
                 document_uids=target_uids if scope_type == "document" else None,
             )
@@ -423,6 +434,7 @@ class RAGService:
             retrieved,
             question=clean_question,
             docs_by_uid=scope.documents_by_uid,
+            strict_ownership=(user_id is not None),
         )
         if not sources:
             return RAGResult(

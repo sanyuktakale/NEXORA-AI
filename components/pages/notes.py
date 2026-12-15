@@ -53,15 +53,16 @@ def render_notes_page(
     if flash_msg:
         st.success(flash_msg)
 
-    if status.workspace_id is None:
-        st.error("Active workspace is unavailable. Please restart the application.")
+    if status.workspace_id is None or status.user_id is None:
+        st.error("Authentication required. Please sign in to access your Notes.")
         return
 
     workspace_id = status.workspace_id
+    user_id = status.user_id
     service = _get_notes_service(notes_service)
 
     try:
-        notes = service.list_notes(workspace_id)
+        notes = service.list_notes(workspace_id, user_id=user_id)
     except DatabaseError as exc:
         st.error(f"Could not load saved notes: {exc}")
         return
@@ -99,6 +100,7 @@ def render_notes_page(
                         title=new_title,
                         content=new_content,
                         tags=new_tags,
+                        user_id=user_id,
                     )
                     st.session_state[_SELECTED_NOTE_KEY] = created.id
                     st.session_state.pop(_CONFIRM_DELETE_NOTE_KEY, None)
@@ -184,6 +186,7 @@ def render_notes_page(
                             title=edit_title,
                             content=edit_content,
                             tags=edit_tags,
+                            user_id=user_id,
                         )
                         st.session_state[_NOTES_FLASH_KEY] = (
                             f"Updated note '{updated.title}'."
@@ -215,7 +218,11 @@ def render_notes_page(
                         ):
                             try:
                                 deleted_title = selected_note.title
-                                service.delete_note(workspace_id, selected_note.id)
+                                service.delete_note(
+                                    workspace_id,
+                                    selected_note.id,
+                                    user_id=user_id,
+                                )
                                 st.session_state.pop(_CONFIRM_DELETE_NOTE_KEY, None)
                                 st.session_state.pop(_SELECTED_NOTE_KEY, None)
                                 st.session_state[_NOTES_FLASH_KEY] = (

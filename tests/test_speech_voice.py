@@ -18,6 +18,7 @@ from streamlit.testing.v1 import AppTest
 
 from components.navigation import NAV_STATE_KEY
 from components.pages.ai_chat import CHAT_HISTORY_KEY
+from components.pages.auth import AUTH_SESSION_TOKEN_KEY
 from components.pages.voice_assistant import (
     VOICE_AI_RESPONSE_KEY,
     VOICE_META_KEY,
@@ -25,7 +26,9 @@ from components.pages.voice_assistant import (
     VOICE_TRANSCRIPT_KEY,
 )
 from config.settings import PROJECT_ROOT, Settings, reset_settings_cache
+from database.sqlite_manager import SQLiteManager
 from services.ai_service import AIProviderError, ChatResponse
+from services.auth_service import AuthService
 from services.rag_service import RAGResult, RAGRetrievalError, RAGSource
 from services.speech_service import (
     ALLOWED_AUDIO_EXTENSIONS,
@@ -331,6 +334,14 @@ class TestVoiceAssistantUI(unittest.TestCase):
         env.update(overrides)
         return env
 
+    @staticmethod
+    def _auth_token(env: dict[str, str]) -> str:
+        mgr = SQLiteManager(Path(env["SQLITE_DB_PATH"]))
+        mgr.initialize_database()
+        auth = AuthService(mgr)
+        auth.register_user("voiceuser", "voice@example.com", "VoicePass123!")
+        return auth.login("voiceuser", "VoicePass123!").token
+
     def test_transcription_review_edit_and_send_to_gemini_chat(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             env = self._isolated_env(tmpdir)
@@ -349,7 +360,9 @@ class TestVoiceAssistantUI(unittest.TestCase):
                 patch("services.ai_service.AIService.send_message", new=fake_send_message),
             ):
                 reset_settings_cache()
+                token = self._auth_token(env)
                 at = AppTest.from_file(str(PROJECT_ROOT / "app.py"))
+                at.session_state[AUTH_SESSION_TOKEN_KEY] = token
                 at.session_state[NAV_STATE_KEY] = "Voice Assistant"
                 at.run(timeout=10)
                 self.assertFalse(at.exception)
@@ -393,6 +406,7 @@ class TestVoiceAssistantUI(unittest.TestCase):
                 workspace_id: int,
                 question: str,
                 *,
+                user_id: int | None = None,
                 document_id: int | None = None,
                 top_k: int | None = None,
             ) -> RAGResult:
@@ -438,7 +452,9 @@ class TestVoiceAssistantUI(unittest.TestCase):
                 patch("services.rag_service.RAGService.ask_question", new=fake_ask_question),
             ):
                 reset_settings_cache()
+                token = self._auth_token(env)
                 at = AppTest.from_file(str(PROJECT_ROOT / "app.py"))
+                at.session_state[AUTH_SESSION_TOKEN_KEY] = token
                 at.session_state[NAV_STATE_KEY] = "Voice Assistant"
                 at.run(timeout=10)
                 self.assertFalse(at.exception)
@@ -482,7 +498,9 @@ class TestVoiceAssistantUI(unittest.TestCase):
                 patch("services.ai_service.AIService.send_message", new=failing_ai),
             ):
                 reset_settings_cache()
+                token = self._auth_token(env)
                 at = AppTest.from_file(str(PROJECT_ROOT / "app.py"))
+                at.session_state[AUTH_SESSION_TOKEN_KEY] = token
                 at.session_state[NAV_STATE_KEY] = "Voice Assistant"
                 at.session_state[VOICE_AI_RESPONSE_KEY] = {
                     "mode": "General AI Chat (Gemini)",
@@ -552,7 +570,9 @@ class TestVoiceAssistantUI(unittest.TestCase):
                 ),
             ):
                 reset_settings_cache()
+                token = self._auth_token(env)
                 at = AppTest.from_file(str(PROJECT_ROOT / "app.py"))
+                at.session_state[AUTH_SESSION_TOKEN_KEY] = token
                 at.session_state[NAV_STATE_KEY] = "Voice Assistant"
                 at.session_state[CHAT_HISTORY_KEY] = list(chat_history_snapshot)
                 at.run(timeout=10)

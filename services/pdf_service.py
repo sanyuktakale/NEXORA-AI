@@ -99,14 +99,20 @@ class PDFProcessingService:
         self._max_file_size_bytes = max_file_size_bytes
 
     def get_extracted_pages(
-        self, workspace_id: int, document_id: int
+        self, workspace_id: int, document_id: int, *, user_id: int | None = None
     ) -> list[DocumentPageRecord]:
         """Return persisted extracted pages for a stored workspace document."""
-        return self._sqlite_manager.list_document_pages(workspace_id, document_id)
+        return self._sqlite_manager.list_document_pages(
+            workspace_id, document_id, user_id=user_id
+        )
 
-    def get_total_extracted_pages(self, workspace_id: int) -> int:
+    def get_total_extracted_pages(
+        self, workspace_id: int, *, user_id: int | None = None
+    ) -> int:
         """Return the total number of extracted pages stored across the workspace."""
-        return self._sqlite_manager.get_total_extracted_pages(workspace_id)
+        return self._sqlite_manager.get_total_extracted_pages(
+            workspace_id, user_id=user_id
+        )
 
     def _record_failure(
         self,
@@ -117,6 +123,7 @@ class PDFProcessingService:
         status: str = "failed",
         processed_hash: str = "",
         page_count: int = 0,
+        user_id: int | None = None,
     ) -> PDFProcessingResult:
         """Persist a failed or no_text status and return a structured result."""
         updated = self._sqlite_manager.mark_document_processing_status(
@@ -127,6 +134,7 @@ class PDFProcessingService:
             processed_hash=processed_hash,
             page_count=page_count,
             clear_pages=True,
+            user_id=user_id,
         )
         final_doc = updated if updated is not None else document
         return PDFProcessingResult(
@@ -145,10 +153,13 @@ class PDFProcessingService:
         workspace_id: int,
         document_id: int,
         *,
+        user_id: int | None = None,
         force: bool = False,
     ) -> PDFProcessingResult:
         """Extract text page by page from an already uploaded PDF document."""
-        document = self._document_service.get_document(workspace_id, document_id)
+        document = self._document_service.get_document(
+            workspace_id, document_id, user_id=user_id
+        )
         if document is None:
             raise PDFProcessingError(
                 "The selected document was not found in the active workspace."
@@ -160,7 +171,9 @@ class PDFProcessingService:
             )
 
         try:
-            file_path = self._document_service.resolve_document_path(document)
+            file_path = self._document_service.resolve_document_path(
+                document, user_id=user_id
+            )
         except DocumentValidationError as exc:
             LOGGER.warning(
                 "Unsafe storage reference for document %s: %s",
@@ -171,6 +184,7 @@ class PDFProcessingService:
                 workspace_id,
                 document,
                 "Stored document path is invalid or outside the managed documents directory.",
+                user_id=user_id,
             )
 
         if file_path.suffix.lower() != ".pdf":
@@ -178,6 +192,7 @@ class PDFProcessingService:
                 workspace_id,
                 document,
                 "Stored file does not have a valid .pdf extension and cannot be processed.",
+                user_id=user_id,
             )
 
         if not file_path.exists() or not file_path.is_file():
@@ -185,6 +200,7 @@ class PDFProcessingService:
                 workspace_id,
                 document,
                 "The uploaded PDF file is missing from local storage and cannot be processed.",
+                user_id=user_id,
             )
 
         try:
@@ -199,6 +215,7 @@ class PDFProcessingService:
                 workspace_id,
                 document,
                 "Could not read the uploaded PDF file metadata from local storage.",
+                user_id=user_id,
             )
 
         if actual_size == 0:
@@ -206,6 +223,7 @@ class PDFProcessingService:
                 workspace_id,
                 document,
                 "The PDF file is empty (0 bytes) and contains no extractable text.",
+                user_id=user_id,
             )
 
         if actual_size > self._max_file_size_bytes:
@@ -214,6 +232,7 @@ class PDFProcessingService:
                 workspace_id,
                 document,
                 f"PDF exceeds the maximum supported processing size of {max_mb} MB.",
+                user_id=user_id,
             )
 
         try:
@@ -226,6 +245,7 @@ class PDFProcessingService:
                 workspace_id,
                 document,
                 "Unable to read the uploaded PDF file from local storage.",
+                user_id=user_id,
             )
 
         if (
@@ -235,7 +255,7 @@ class PDFProcessingService:
         ):
             if document.status == "processed":
                 existing_pages = self._sqlite_manager.list_document_pages(
-                    workspace_id, document.id
+                    workspace_id, document.id, user_id=user_id
                 )
                 if existing_pages:
                     return PDFProcessingResult(
@@ -275,6 +295,7 @@ class PDFProcessingService:
                         document,
                         "This PDF is encrypted or password-protected. Please upload an unencrypted PDF.",
                         processed_hash=file_hash,
+                        user_id=user_id,
                     )
 
                 total_pages = len(reader.pages)
@@ -284,6 +305,7 @@ class PDFProcessingService:
                         document,
                         "This PDF contains 0 pages and has no extractable text.",
                         processed_hash=file_hash,
+                        user_id=user_id,
                     )
 
                 if total_pages > self._max_pages:
@@ -293,6 +315,7 @@ class PDFProcessingService:
                         f"This PDF has {total_pages} pages, exceeding the cycle limit of {self._max_pages} pages.",
                         processed_hash=file_hash,
                         page_count=total_pages,
+                        user_id=user_id,
                     )
 
                 extracted_pages: list[tuple[int, str]] = []
@@ -307,6 +330,7 @@ class PDFProcessingService:
                 document,
                 "This PDF is encrypted or password-protected. Please upload an unencrypted PDF.",
                 processed_hash=file_hash,
+                user_id=user_id,
             )
         except (PdfReadError, NotImplementedError, ValueError, TypeError, KeyError, IndexError, EOFError, OSError) as exc:
             LOGGER.warning(
@@ -319,6 +343,7 @@ class PDFProcessingService:
                 document,
                 "The PDF appears corrupted, malformed, or uses an unsupported PDF structure.",
                 processed_hash=file_hash,
+                user_id=user_id,
             )
         except DatabaseError:
             raise
@@ -331,6 +356,7 @@ class PDFProcessingService:
                 status="no_text",
                 processed_hash=file_hash,
                 page_count=total_pages,
+                user_id=user_id,
             )
 
         updated_doc = self._sqlite_manager.save_document_extraction(
@@ -340,9 +366,10 @@ class PDFProcessingService:
             processed_hash=file_hash,
             pages=extracted_pages,
             total_page_count=total_pages,
+            user_id=user_id,
         )
         stored_pages = self._sqlite_manager.list_document_pages(
-            workspace_id, document.id
+            workspace_id, document.id, user_id=user_id
         )
         return PDFProcessingResult(
             document=updated_doc,

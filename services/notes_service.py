@@ -60,6 +60,8 @@ class NotesService:
         title: str,
         content: str = "",
         tags: str = "",
+        *,
+        user_id: int | None = None,
     ) -> NoteRecord:
         """Validate and persist a new note in the workspace."""
         self._validate_workspace_id(workspace_id)
@@ -71,19 +73,26 @@ class NotesService:
             title=clean_title,
             content=clean_content,
             tags=clean_tags,
+            user_id=user_id,
         )
 
-    def list_notes(self, workspace_id: int) -> list[NoteRecord]:
+    def list_notes(
+        self, workspace_id: int, *, user_id: int | None = None
+    ) -> list[NoteRecord]:
         """List all persisted notes for a workspace."""
         self._validate_workspace_id(workspace_id)
-        return self.sqlite_manager.list_notes(workspace_id)
+        return self.sqlite_manager.list_notes(workspace_id, user_id=user_id)
 
-    def get_note(self, workspace_id: int, note_id: int) -> NoteRecord | None:
-        """Retrieve a single note by ID within `workspace_id`."""
+    def get_note(
+        self, workspace_id: int, note_id: int, *, user_id: int | None = None
+    ) -> NoteRecord | None:
+        """Retrieve a single note by ID within `workspace_id` and optional `user_id`."""
         self._validate_workspace_id(workspace_id)
         if note_id <= 0:
             return None
-        return self.sqlite_manager.get_note_by_id(workspace_id, note_id)
+        return self.sqlite_manager.get_note_by_id(
+            workspace_id, note_id, user_id=user_id
+        )
 
     def update_note(
         self,
@@ -92,6 +101,8 @@ class NotesService:
         title: str,
         content: str = "",
         tags: str = "",
+        *,
+        user_id: int | None = None,
     ) -> NoteRecord:
         """Validate and update an existing note."""
         self._validate_workspace_id(workspace_id)
@@ -107,14 +118,17 @@ class NotesService:
             title=clean_title,
             content=clean_content,
             tags=clean_tags,
+            user_id=user_id,
         )
         if updated is None:
             raise NoteValidationError(f"Note #{note_id} was not found.")
         return updated
 
-    def delete_note(self, workspace_id: int, note_id: int) -> bool:
+    def delete_note(
+        self, workspace_id: int, note_id: int, *, user_id: int | None = None
+    ) -> bool:
         """Delete a note from the workspace. Return True if deleted."""
         self._validate_workspace_id(workspace_id)
         if note_id <= 0:
             raise NoteValidationError("A valid note ID is required.")
-        return self.sqlite_manager.delete_note(workspace_id, note_id)
+        return self.sqlite_manager.delete_note(workspace_id, note_id, user_id=user_id)

@@ -20,7 +20,9 @@ from components.pages.ai_agent import (
     AGENT_RESPONSE_KEY,
     AGENT_TRACES_KEY,
 )
+from components.pages.auth import AUTH_SESSION_TOKEN_KEY
 from config.settings import PROJECT_ROOT, Settings, reset_settings_cache
+from database.sqlite_manager import SQLiteManager
 from services.agent_service import (
     APPROVED_AGENT_TOOLS,
     MAX_AGENT_REQUEST_CHARS,
@@ -34,6 +36,7 @@ from services.agent_service import (
 )
 from services.ai_service import AIService
 from services.ai_tools_service import AIToolsService
+from services.auth_service import AuthService
 from services.semantic_search_service import SearchMatch, SearchResult, SearchStorageError
 
 
@@ -571,7 +574,13 @@ class TestAIAgentStreamlitUI(unittest.TestCase):
                 patch("services.ai_service.AIService._call_generate_content", new=fake_generate),
             ):
                 reset_settings_cache()
+                mgr = SQLiteManager(Path(env["SQLITE_DB_PATH"]))
+                mgr.initialize_database()
+                auth = AuthService(mgr)
+                auth.register_user("agentuser", "agent@example.com", "AgentPass123!")
+                token = auth.login("agentuser", "AgentPass123!").token
                 at = AppTest.from_file(str(PROJECT_ROOT / "app.py"))
+                at.session_state[AUTH_SESSION_TOKEN_KEY] = token
                 at.session_state[NAV_STATE_KEY] = "AI Tools"
                 at.run(timeout=10)
                 self.assertFalse(at.exception)
