@@ -27,6 +27,10 @@ DEFAULT_CHUNK_SIZE = 800
 DEFAULT_CHUNK_OVERLAP = 150
 DEFAULT_RAG_TOP_K = 5
 DEFAULT_SEARCH_TOP_K = 5
+DEFAULT_GNANI_STT_URL = "https://api.vachana.ai/stt/v3"
+DEFAULT_GNANI_MODEL = "prisma-v3.0"
+DEFAULT_GNANI_LANGUAGE = "indic-auto"
+DEFAULT_GNANI_TIMEOUT_SECONDS = 30
 
 # Resolve the repository root from `config/settings.py` -> `NEXORA-AI/`.
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
@@ -59,6 +63,10 @@ class Settings:
     chunk_overlap: int = DEFAULT_CHUNK_OVERLAP
     rag_top_k: int = DEFAULT_RAG_TOP_K
     search_top_k: int = DEFAULT_SEARCH_TOP_K
+    gnani_stt_url: str = DEFAULT_GNANI_STT_URL
+    gnani_model: str = DEFAULT_GNANI_MODEL
+    gnani_language: str = DEFAULT_GNANI_LANGUAGE
+    gnani_timeout_seconds: int = DEFAULT_GNANI_TIMEOUT_SECONDS
     # `repr=False` prevents accidental secret leakage in logs or tracebacks.
     gemini_api_key: str = field(default="", repr=False)
     gnani_api_key: str = field(default="", repr=False)
@@ -88,6 +96,9 @@ class Settings:
             "chunk_overlap": self.chunk_overlap,
             "rag_top_k": self.rag_top_k,
             "search_top_k": self.search_top_k,
+            "gnani_model": self.gnani_model,
+            "gnani_language": self.gnani_language,
+            "gnani_timeout_seconds": self.gnani_timeout_seconds,
             "gemini_api_key": mask_secret(self.gemini_api_key),
             "gnani_api_key": mask_secret(self.gnani_api_key),
         }
@@ -127,6 +138,12 @@ class Settings:
             minimum=1,
             maximum=20,
         )
+        gnani_timeout_seconds = parse_positive_int(
+            os.getenv("GNANI_TIMEOUT_SECONDS"),
+            DEFAULT_GNANI_TIMEOUT_SECONDS,
+            minimum=5,
+            maximum=120,
+        )
 
         return cls(
             app_name=(os.getenv("APP_NAME") or "").strip() or "NEXORA AI",
@@ -149,6 +166,12 @@ class Settings:
             chunk_overlap=raw_overlap,
             rag_top_k=rag_top_k,
             search_top_k=search_top_k,
+            gnani_stt_url=(os.getenv("GNANI_STT_URL") or "").strip()
+            or DEFAULT_GNANI_STT_URL,
+            gnani_model=(os.getenv("GNANI_MODEL") or "").strip() or DEFAULT_GNANI_MODEL,
+            gnani_language=(os.getenv("GNANI_LANGUAGE") or "").strip()
+            or DEFAULT_GNANI_LANGUAGE,
+            gnani_timeout_seconds=gnani_timeout_seconds,
             gemini_api_key=(os.getenv("GEMINI_API_KEY") or "").strip(),
             gnani_api_key=(os.getenv("GNANI_API_KEY") or "").strip(),
         )

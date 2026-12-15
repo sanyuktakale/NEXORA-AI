@@ -13,6 +13,7 @@ from components.pages import (
     render_documents_page,
     render_home_page,
     render_notes_page,
+    render_voice_assistant_page,
 )
 from config.settings import get_settings
 from database.sqlite_manager import DatabaseError
@@ -25,6 +26,7 @@ from services.notes_service import NotesService
 from services.pdf_service import PDFProcessingService
 from services.rag_service import RAGService
 from services.semantic_search_service import SemanticSearchService
+from services.speech_service import SpeechService
 from services.workspace_service import WorkspaceService
 from utils.helpers import get_logger
 
@@ -91,6 +93,7 @@ def main() -> None:
             embedding_service,
             default_top_k=settings.search_top_k,
         )
+        speech_service = SpeechService(settings)
     except OSError as exc:
         LOGGER.exception("Workspace directory initialization error: %s", exc)
         st.error(
@@ -132,6 +135,14 @@ def main() -> None:
                 status,
                 rag_service=rag_service,
                 search_service=search_service,
+                document_service=document_service,
+            )
+        elif selected_page == "Voice Assistant":
+            render_voice_assistant_page(
+                status,
+                speech_service=speech_service,
+                ai_service=ai_service,
+                rag_service=rag_service,
                 document_service=document_service,
             )
         else:

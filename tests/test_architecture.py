@@ -18,7 +18,7 @@ from database.sqlite_manager import SQLiteManager
 from database.vector_store import VectorStoreManager
 from services.ai_service import AIService
 from services.knowledge_service import KnowledgeService
-from services.speech_service import SpeechService
+from services.speech_service import SpeechConfigurationError, SpeechService
 from services.workspace_service import WorkspaceService
 
 
@@ -106,7 +106,11 @@ class TestPlaceholdersAndApp(unittest.TestCase):
     """Verify future placeholders and Cycle 3 Streamlit dashboard/navigation."""
 
     def test_placeholders_raise_not_implemented(self) -> None:
-        with patch.dict(os.environ, {"GEMINI_API_KEY": ""}, clear=False):
+        with patch.dict(
+            os.environ,
+            {"GEMINI_API_KEY": "", "GNANI_API_KEY": ""},
+            clear=False,
+        ):
             settings = Settings.from_env(env_file=Path("/nonexistent/.env"))
             sqlite_mgr = SQLiteManager(settings.sqlite_db_path)
             vector_mgr = VectorStoreManager(settings.chroma_db_path)
@@ -120,6 +124,7 @@ class TestPlaceholdersAndApp(unittest.TestCase):
             self.assertEqual(sqlite_mgr.describe()["backend"], "SQLite")
             self.assertEqual(vector_mgr.describe()["backend"], "ChromaDB")
             self.assertFalse(ai_svc.is_configured)
+            self.assertFalse(speech_svc.is_configured)
             self.assertEqual(ai_svc.model_name, settings.gemini_model)
 
             with self.assertRaises(NotImplementedError):
@@ -128,7 +133,7 @@ class TestPlaceholdersAndApp(unittest.TestCase):
                 knowledge_svc.ingest_document(Path("sample.txt"))
             with self.assertRaises(NotImplementedError):
                 knowledge_svc.search_knowledge("hello")
-            with self.assertRaises(NotImplementedError):
+            with self.assertRaises(SpeechConfigurationError):
                 speech_svc.transcribe_audio(Path("sample.wav"))
 
     def test_streamlit_app_renders_all_pages_without_exceptions(self) -> None:
