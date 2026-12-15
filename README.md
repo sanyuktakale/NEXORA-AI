@@ -50,7 +50,7 @@ These features are planned for upcoming development cycles and are **not** activ
 - **Voice / Speech-to-Text:** Gnani Prisma REST STT (`https://api.vachana.ai/stt/v3`, `prisma-v3.0` default) via `requests>=2.31.0,<3.0.0` in `services/speech_service.py`
 - **Database:** Python built-in `sqlite3` (`database/sqlite_manager.py`, stored locally in `data/nexora.db`)
 - **Configuration:** `python-dotenv` (`python-dotenv>=1.0.0,<2.0.0`) with `.env.example` and `config/settings.py`
-- **Testing:** Python standard-library `unittest` + `streamlit.testing.v1.AppTest`
+- **Testing:** `pytest` (`pytest>=8.0.0,<10.0.0`), Python standard-library `unittest`, and `streamlit.testing.v1.AppTest`
 
 **Planned for Future Cycles:**
 - **OCR & Extended Ingestion:** Scanned PDF OCR support and note indexing
@@ -65,6 +65,7 @@ NEXORA-AI/
 ├── LICENSE                   # MIT License
 ├── README.md                 # Project overview, architecture guide, and macOS setup
 ├── app.py                    # Main Streamlit entry point and page routing
+├── pytest.ini                # Pytest configuration and unit/integration markers
 ├── requirements.txt          # Minimal bounded Python dependencies
 ├── assets/                   # Static UI assets (logo, icons, styles)
 ├── components/               # Reusable Streamlit UI, sidebar navigation, and page views
@@ -109,8 +110,24 @@ NEXORA-AI/
 │   ├── semantic_search_service.py
 │   ├── speech_service.py
 │   └── workspace_service.py
-├── tests/                    # Automated unit, database, AI chat, PDF, vector, RAG, search, voice, tools, agent, and AppTest suite
+├── tests/                    # Automated pytest unit, integration, unittest, and AppTest suite
 │   ├── __init__.py
+│   ├── conftest.py
+│   ├── unit/                 # Modular pytest unit tests (tmp_path & mocks, no paid APIs)
+│   │   ├── test_agent_service_unit.py
+│   │   ├── test_auth_access_control_unit.py
+│   │   ├── test_chromadb_indexing_unit.py
+│   │   ├── test_chunking_embedding_unit.py
+│   │   ├── test_config_unit.py
+│   │   ├── test_database_unit.py
+│   │   ├── test_gemini_service_unit.py
+│   │   ├── test_pdf_extraction_unit.py
+│   │   ├── test_productivity_tools_unit.py
+│   │   ├── test_rag_service_unit.py
+│   │   ├── test_semantic_search_unit.py
+│   │   └── test_workspace_notes_docs_unit.py
+│   ├── integration/          # Opt-in live external API connectivity tests (skipped by default)
+│   │   └── test_live_services.py
 │   ├── test_ai_agent.py
 │   ├── test_ai_chat.py
 │   ├── test_ai_tools.py
@@ -350,14 +367,30 @@ Every private workspace view (`Home`, `AI Chat`, `My Documents`, `Notes`, `Ask M
 - **`quota or rate limit exceeded` (HTTP 429):** Free-tier rate limits apply; wait a short time before sending another prompt or check your quota in Google AI Studio.
 - **`model not found` (HTTP 404):** Set `GEMINI_MODEL=` in `.env` to a `generateContent`-supported model available to your account.
 
-### 7. Run Automated Tests
+### 7. Run Automated Tests (Cycle 15 `pytest` Suite)
 
-With `(.venv)` active, run syntax compilation checks and the unit/Streamlit `AppTest` suite:
+With `(.venv)` active and dependencies installed (`python -m pip install -r requirements.txt`), run compilation checks and the automated test suite:
 
 ```bash
 python -m compileall -q app.py config components database services utils tests
+
+# Run the complete suite (modular pytest unit tests + existing unittest/AppTest suites; live API tests skipped)
+python -m pytest -v
+
+# Run only the fast modular unit tests under tests/unit/
+python -m pytest tests/unit -m unit -v
+
+# Run existing unittest/AppTest suite directly
 python -m unittest discover -s tests -v
 ```
+
+> **Mocked Unit Tests vs. Live Integration Tests:**
+> - Normal test runs (`pytest` / `pytest -m unit`) use isolated `tmp_path` directories, temporary SQLite/ChromaDB databases, and deterministic fake Gemini/embedding/HTTP doubles. They verify application logic, validation, and security isolation **without making paid external API calls**, and cannot prove live external API availability on their own.
+> - Real external API smoke tests live in `tests/integration/test_live_services.py` (`@pytest.mark.integration`) and are **skipped by default**. Run them explicitly only when authorized keys (`GEMINI_API_KEY`, `GNANI_API_KEY`) and network access are available:
+>
+> ```bash
+> NEXORA_RUN_LIVE_TESTS=1 python -m pytest -m integration -v
+> ```
 
 ## Contributing
 
